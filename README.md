@@ -59,7 +59,7 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 
 - **KYC is a stand-in.** "Create a passkey" triggers `/api/onboard`, which deploys an identity, signs KYC and AML claims with a demo claim key, registers the wallet and mints 100 units. In production, Solidara issues those claims after a real identity check; the on-chain checks are the same.
 - **TUSDC is a test dollar** issued by the deploy script, so anyone can run the demo without a faucet. The module works with any Stellar Asset Contract (USDC, EURC, PYUSD and so on).
-- **The issuer console signs with the demo issuer key on the server**, and every issuer request needs the demo code (`ISSUER_DEMO_CODE`, made by `scripts/write-web-env.sh`). The server prints a link with it, `http://localhost:8799/issuer#code=…`. It listens on 127.0.0.1 unless you set `HOST`. In production the issuer signs with their own wallet.
+- **The issuer console signs with the demo issuer key on the server**, and every issuer request needs the demo code (`ISSUER_DEMO_CODE`, made by `scripts/write-web-env.sh`). The server prints a link with it, `http://localhost:8799/issuer#code=…`; if you run it under a process manager, that line stays in its logs. It listens on 127.0.0.1 unless you set `HOST`. In production the issuer signs with their own wallet.
 - **Identities are held by the platform** (owner = the issuer account), as an ERC-3643 agent would.
 - The contracts are **not audited**.
 
@@ -109,7 +109,7 @@ npm run demo                                 # builds the app and serves it on :
 npm run e2e                                  # in another terminal: full passkey flow in headless Chromium
 ```
 
-`npm run e2e` drives the whole investor flow with Chromium's virtual WebAuthn authenticator: create a passkey wallet, get verified and receive units, receive a rent round, claim it with the passkey, see the on-hold state, and open the issuer console. Point `CHROME_PATH` at a Chromium or Chrome binary, or run `npx playwright install chromium` first.
+`npm run e2e` drives the whole investor flow with Chromium's virtual WebAuthn authenticator: create a passkey wallet, get verified and receive units, receive a rent round, claim it with the passkey, see the on-hold state, and pay a round from the issuer console. Point `CHROME_PATH` at a Chromium or Chrome binary, or run `npx playwright install chromium` first.
 
 **Environment** (`web/.env`, written by `scripts/write-web-env.sh`):
 

@@ -21,4 +21,5 @@ umask 077
   echo "# The issuer console needs this code. The server prints a link with it: /issuer#code=..."
   echo "ISSUER_DEMO_CODE=$CODE"
 } > web/.env
+chmod 600 web/.env
 echo "wrote web/.env"

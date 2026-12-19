@@ -36,7 +36,7 @@ const FEE = Keypair.fromSecret(env("SP_FEE_SECRET"));
 // The issuer console always needs this code (X-Demo-Code). scripts/write-web-env.sh
 // generates one; without it the server makes a random one for this run.
 const ISSUER_DEMO_CODE = process.env.ISSUER_DEMO_CODE || randomBytes(18).toString("base64url");
-if (ISSUER_DEMO_CODE.length < 22) throw new Error("ISSUER_DEMO_CODE must be at least 22 characters (about 128 bits), e.g. openssl rand -base64 24");
+if (ISSUER_DEMO_CODE.length < 22) throw new Error("ISSUER_DEMO_CODE must be at least 22 characters (about 128 bits), e.g. openssl rand -base64 18 | tr '+/' '-_' | tr -d =");
 // Listen on this machine only unless HOST is set (for example behind a reverse proxy).
 const HOST = process.env.HOST ?? "127.0.0.1";
 
@@ -330,8 +330,9 @@ export const server = createServer(async (req, res) => {
     if (url.pathname.startsWith("/api/issuer/")) {
       // Always the code: no header (Host, Origin, forwarding) can prove a request is local.
       const code = String(req.headers["x-demo-code"] ?? "");
-      const ok = code.length === ISSUER_DEMO_CODE.length &&
-        timingSafeEqual(Buffer.from(code), Buffer.from(ISSUER_DEMO_CODE));
+      // Compare digests: equal length, constant time, and no throw on odd input.
+      const digest = (v: string) => createHash("sha256").update(v).digest();
+      const ok = timingSafeEqual(digest(code), digest(ISSUER_DEMO_CODE));
       if (!ok) {
         if (limited("bad-code", clientIp(req), 10, 60 * 60_000) || globalLimited("bad-code")) {
           return json(res, 429, { error: "Too many wrong codes. Try again later." });
