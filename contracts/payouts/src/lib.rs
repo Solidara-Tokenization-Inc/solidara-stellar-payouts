@@ -21,7 +21,7 @@ pub enum PayoutError {
     /// The module is not on all three compliance hooks, or the token now
     /// routes through a different compliance contract.
     NotHooked = 4102,
-    /// No eligible supply to share a deposit across.
+    /// Less than one whole unit of eligible supply to share a deposit across.
     NothingEligible = 4103,
     /// Amounts must be positive.
     InvalidAmount = 4104,
@@ -31,4 +31,6 @@ pub enum PayoutError {
     HolderFrozen = 4106,
     /// Arithmetic overflow.
     MathOverflow = 4107,
+    /// A payout would exceed this token's pool.
+    PoolShortfall = 4108,
 }

@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { signClaim } from "./claims.ts";
 import { relay } from "./relay.ts";
@@ -31,6 +31,10 @@ const env = (k: string, d?: string) => {
 const RPC_URL = env("STELLAR_RPC_URL", "https://soroban-testnet.stellar.org");
 const PASSPHRASE = env("STELLAR_NETWORK_PASSPHRASE", "Test SDF Network ; September 2015");
 const ADMIN = Keypair.fromSecret(env("SP_ADMIN_SECRET"));
+// The relayer pays fees from its own account, which holds no roles and no tokens.
+const FEE = Keypair.fromSecret(env("SP_FEE_SECRET"));
+// Optional: lets the issuer console be used from another machine (send it as X-Demo-Code).
+const ISSUER_DEMO_CODE = process.env.ISSUER_DEMO_CODE ?? "";
 const CLAIM_SEED = env("SP_CLAIM_KEY_HEX");
 const PORT = Number(env("PORT", "8799"));
 
@@ -40,6 +44,7 @@ const WEBAUTHN_VERIFIER = env("WEBAUTHN_VERIFIER_ADDRESS", "CC7EKIHQP3TN4CARQDND
 const NATIVE_TOKEN = env("NATIVE_TOKEN_CONTRACT", "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC");
 
 if (ADMIN.publicKey() !== dep.admin) throw new Error("SP_ADMIN_SECRET is not the deployment's admin");
+if (FEE.publicKey() === ADMIN.publicKey()) throw new Error("SP_FEE_SECRET must not be the admin key");
 
 const identityWasm = join(ROOT, "target/wasm32v1-none/release/rwa_identity_example.wasm");
 const IDENTITY_WASM_HASH = existsSync(identityWasm)
@@ -47,6 +52,7 @@ const IDENTITY_WASM_HASH = existsSync(identityWasm)
   : "bdabdd228716a19cc2dfd0bda283c39f0979b0bf9041d28c6a86baf4e2baf768";
 
 const chain = new Chain({ rpcUrl: RPC_URL, passphrase: PASSPHRASE }, ADMIN);
+const feeChain = new Chain({ rpcUrl: RPC_URL, passphrase: PASSPHRASE }, FEE);
 const PAYOUTS: string = dep.payouts;
 const TOKEN: string = dep.token.address;
 const TUSDC: string = dep.payoutAsset.address;
@@ -62,10 +68,11 @@ async function offering() {
     chain.read<string>(TOKEN, "symbol"),
   ]);
   const n = Number((book?.rounds as number) ?? 0);
+  const first = Math.max(1, n - 11); // the latest 12 rounds
   const rounds = await Promise.all(
-    Array.from({ length: n }, (_, i) => chain.read<Round>(PAYOUTS, "round", addr(TOKEN), u32(i + 1))),
+    Array.from({ length: n - first + 1 }, (_, i) => chain.read<Round>(PAYOUTS, "round", addr(TOKEN), u32(first + i))),
   );
-  return { name, symbol, totalSupply: supply, book, rounds: rounds.map((r, i) => ({ n: i + 1, ...r })) };
+  return { name, symbol, totalSupply: supply, book, rounds: rounds.map((r, i) => ({ n: first + i, ...r })) };
 }
 
 /** Whether the token's identity verifier accepts `account` (independent of freezes). */
@@ -105,6 +112,8 @@ function rememberHolder(account: string) {
 
 // ---- onboarding (demo stand-in for KYC) ----
 const onboarding = new Map<string, Promise<unknown>>();
+const ONBOARDED_FILE = resolve(import.meta.dirname, "../.data/onboarded.json");
+const onboarded = new Set<string>(existsSync(ONBOARDED_FILE) ? JSON.parse(readFileSync(ONBOARDED_FILE, "utf8")) : []);
 
 async function isOurSmartAccount(account: string): Promise<boolean> {
   try {
@@ -116,6 +125,8 @@ async function isOurSmartAccount(account: string): Promise<boolean> {
 }
 
 async function onboard(account: string) {
+  // Each wallet is onboarded once, ever: moving the units out does not earn more.
+  if (onboarded.has(account)) return { account, steps: [] as { step: string; hash: string }[] };
   const units = await chain.read<bigint>(TOKEN, "balance", addr(account));
   const verified = await isVerified(account);
   const steps: { step: string; hash: string }[] = [];
@@ -138,6 +149,9 @@ async function onboard(account: string) {
     const r = await chain.invoke(TOKEN, "mint", addr(account), i128(100n * D), addr(ADMIN.publicKey()));
     steps.push({ step: "mint-100-HSD", hash: r.hash });
   }
+  onboarded.add(account);
+  mkdirSync(resolve(ONBOARDED_FILE, ".."), { recursive: true });
+  writeFileSync(ONBOARDED_FILE, JSON.stringify([...onboarded]));
   rememberHolder(account);
   return { account, steps };
 }
@@ -179,7 +193,11 @@ const routes: Record<string, (req: IncomingMessage, url: URL) => Promise<[number
     holders: await Promise.all(holders.slice(-20).map(async (h) => ({ ...h, ...(await position(h.account)) }))),
   }],
   "POST /api/send": async (req) => {
-    const r = await relay(chain, { contracts: [PAYOUTS, TOKEN], accountWasmHashes: [ACCOUNT_WASM_HASH] }, await readBody(req));
+    const r = await relay(feeChain, {
+      calls: { [PAYOUTS]: ["claim"] },
+      accountWasmHashes: [ACCOUNT_WASM_HASH],
+      maxFeeStroops: 20_000_000, // 2 XLM
+    }, await readBody(req));
     return [r.success ? 200 : r.status, r];
   },
   "POST /api/onboard": async (req) => {
@@ -225,7 +243,7 @@ const TYPES: Record<string, string> = {
 function serveStatic(url: URL, res: ServerResponse) {
   const rel = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, "");
   let file = resolve(DIST, rel);
-  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html");
+  if (!file.startsWith(DIST + sep) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html");
   if (!existsSync(file)) return json(res, 404, { error: "web app not built: npm run build" });
   res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
   res.end(readFileSync(file));
@@ -233,16 +251,49 @@ function serveStatic(url: URL, res: ServerResponse) {
 
 export { onboard, offering, position, routes };
 
+// ---- abuse limits (a demo can be reachable from the internet) ----
+const clientIp = (req: IncomingMessage) =>
+  String(req.headers["cf-connecting-ip"] ?? String(req.headers["x-forwarded-for"] ?? "").split(",")[0]).trim() ||
+  req.socket.remoteAddress || "?";
+const isLocal = (req: IncomingMessage) =>
+  !req.headers["cf-connecting-ip"] && !req.headers["x-forwarded-for"] &&
+  ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+const hits = new Map<string, number[]>();
+function limited(bucket: string, ip: string, max: number, windowMs: number): boolean {
+  const key = `${bucket}:${ip}`, now = Date.now();
+  const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+  recent.push(now);
+  hits.set(key, recent);
+  if (hits.size > 10_000) hits.clear();
+  return recent.length > max;
+}
+const LIMITS: Record<string, [string, number, number]> = {
+  "POST /api/send": ["send", 30, 10 * 60_000],
+  "POST /api/onboard": ["onboard", 4, 60 * 60_000],
+  "POST /api/issuer/deposit": ["issuer", 30, 10 * 60_000],
+  "POST /api/issuer/freeze": ["issuer", 30, 10 * 60_000],
+  "POST /api/issuer/push": ["issuer", 30, 10 * 60_000],
+};
+/** Hides anything URL-shaped (an RPC URL may carry an API key) from client-facing errors. */
+const publicError = (e: unknown) => (e instanceof Error ? e.message : "failed").replace(/https?:\/\/\S+/g, "<url>").slice(0, 300);
+
 export const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  const route = routes[`${req.method} ${url.pathname}`];
-  if (!route) return url.pathname.startsWith("/api/") ? json(res, 404, { error: "no such route" }) : serveStatic(url, res);
   try {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const name = `${req.method} ${url.pathname}`;
+    const route = routes[name];
+    if (!route) return url.pathname.startsWith("/api/") ? json(res, 404, { error: "no such route" }) : serveStatic(url, res);
+    if (url.pathname.startsWith("/api/issuer/") && !isLocal(req) && !(ISSUER_DEMO_CODE && req.headers["x-demo-code"] === ISSUER_DEMO_CODE)) {
+      return json(res, 401, { error: "The issuer console works on this machine only, or with the demo code." });
+    }
+    const lim = LIMITS[name];
+    if (lim && limited(lim[0], clientIp(req), lim[1], lim[2])) return json(res, 429, { success: false, error: "Too many requests. Try again in a few minutes." });
+    if (req.method === "POST" && (chain.pending > 25 || feeChain.pending > 25)) return json(res, 503, { success: false, error: "Busy. Try again in a minute." });
     const [status, body] = await route(req, url);
     json(res, status, body);
   } catch (e) {
-    console.error(req.method, url.pathname, e);
-    json(res, 422, { success: false, error: e instanceof Error ? e.message : "failed" });
+    console.error(req.method, req.url, e);
+    if (!res.headersSent) json(res, 422, { success: false, error: publicError(e) });
   }
 });
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) server.listen(PORT, () => console.log(`Solidara Payouts demo on http://localhost:${PORT} (testnet, payouts ${PAYOUTS})`));

@@ -2,7 +2,7 @@
 // pay holders directly. Demo only: the server signs as the issuer (testnet).
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type Config, type Holder, type Offering } from "../lib/api";
+import { api, demoCode, type Config, type Holder, type Offering } from "../lib/api";
 import { money, units } from "../lib/format";
 
 export function Issuer({ cfg }: { cfg: Config }) {
@@ -81,6 +81,12 @@ export function Issuer({ cfg }: { cfg: Config }) {
           </button>
           {last && <p className="receipt">{last.what}. <a href={`${cfg.explorer}/tx/${last.hash}`} target="_blank" rel="noreferrer">Transaction {last.hash}</a></p>}
           {error && <p className="error" role="alert">{error}</p>}
+          {error?.includes("demo code") && (
+            <div className="field">
+              <label htmlFor="code">Demo code</label>
+              <div className="box"><input id="code" className="text" type="password" defaultValue={demoCode.get()} onChange={(e) => demoCode.set(e.target.value)} /></div>
+            </div>
+          )}
         </section>
 
         <section aria-label="Holders" style={{ gap: 0 }}>

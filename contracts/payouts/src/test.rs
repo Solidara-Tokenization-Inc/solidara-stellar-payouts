@@ -61,6 +61,10 @@ struct T<'a> {
     issuer: Address,
 }
 
+/// One whole RWA token (7 decimals). Tests hold whole tokens: deposits need
+/// at least one whole unit of eligible supply.
+const U: i128 = 10_000_000;
+
 const HOOKS: [ComplianceHook; 3] =
     [ComplianceHook::Transferred, ComplianceHook::Created, ComplianceHook::Destroyed];
 
@@ -97,11 +101,14 @@ fn setup<'a>() -> T<'a> {
 
     let usdc_issuer = Address::generate(&e);
     let sac = e.register_stellar_asset_contract_v2(usdc_issuer);
+    // Revocable, like USDC: lets a test deauthorize a holder.
+    sac.issuer().set_flag(soroban_sdk::testutils::IssuerFlags::RevocableFlag);
     let usdc = TokenClient::new(&e, &sac.address());
     let usdc_admin = StellarAssetClient::new(&e, &sac.address());
     payouts.configure(&token_id, &sac.address(), &mgr);
 
-    let issuer = Address::generate(&e);
+    // Deposits must come from a manager: the issuer.
+    let issuer = mgr.clone();
     usdc_admin.mint(&issuer, &1_000_000_000_000);
 
     T { e, mgr, token, compliance, verifier, payouts, usdc, usdc_admin, issuer }
@@ -114,7 +121,7 @@ impl<'a> T<'a> {
         a
     }
     fn mint(&self, to: &Address, amount: i128) {
-        self.token.mint(to, &amount, &self.mgr);
+        self.token.mint(to, &(amount * U), &self.mgr);
     }
     fn deposit(&self, amount: i128) -> u32 {
         self.payouts.deposit(
@@ -162,7 +169,7 @@ fn transfers_settle_what_was_earned_before_them() {
     t.mint(&alice, 300);
     t.mint(&bob, 100);
     t.deposit(1_000);
-    t.token.transfer(&alice, &bob, &100); // now 200 / 200
+    t.token.transfer(&alice, &bob, &(100 * U)); // now 200 / 200
     t.deposit(1_000);
 
     assert_eq!(t.claimable(&alice), 750 + 500);
@@ -177,7 +184,7 @@ fn self_transfer_changes_nothing() {
     t.mint(&alice, 100);
     t.mint(&bob, 100);
     t.deposit(1_000);
-    t.token.transfer(&alice, &alice, &60);
+    t.token.transfer(&alice, &alice, &(60 * U));
     t.deposit(1_000);
     assert_eq!(t.claimable(&alice), 1_000);
     assert_eq!(t.claimable(&bob), 1_000);
@@ -194,7 +201,7 @@ fn late_buyers_get_only_later_rounds_and_burns_stop_accrual() {
     assert_eq!(t.claimable(&alice), 1_500);
     assert_eq!(t.claimable(&carol), 500);
 
-    t.token.burn(&alice, &100, &t.mgr);
+    t.token.burn(&alice, &(100 * U), &t.mgr);
     t.deposit(1_000);
     assert_eq!(t.claimable(&alice), 1_500);
     assert_eq!(t.claimable(&carol), 1_500);
@@ -262,7 +269,7 @@ fn excluded_treasury_does_not_dilute_investors() {
     t.mint(&treasury, 600);
     t.mint(&alice, 400);
     t.payouts.set_excluded(&t.token.address, &treasury, &true, &t.mgr);
-    assert_eq!(t.payouts.book(&t.token.address).unwrap().excluded_supply, 600);
+    assert_eq!(t.payouts.book(&t.token.address).unwrap().excluded_supply, 600 * U);
 
     t.deposit(1_000);
     assert_eq!(t.claimable(&alice), 1_000);
@@ -270,8 +277,8 @@ fn excluded_treasury_does_not_dilute_investors() {
 
     // The treasury sells 200 units to bob; those start earning.
     let bob = t.investor();
-    t.token.transfer(&treasury, &bob, &200);
-    assert_eq!(t.payouts.book(&t.token.address).unwrap().excluded_supply, 400);
+    t.token.transfer(&treasury, &bob, &(200 * U));
+    assert_eq!(t.payouts.book(&t.token.address).unwrap().excluded_supply, 400 * U);
     t.deposit(600);
     assert_eq!(t.claimable(&alice), 1_000 + 400);
     assert_eq!(t.claimable(&bob), 200);
@@ -307,7 +314,7 @@ fn forced_transfer_leaves_earned_payouts_with_the_old_holder() {
     let (a, b) = (t.investor(), t.investor());
     t.mint(&a, 100);
     t.deposit(1_000);
-    t.token.forced_transfer(&a, &b, &100, &t.mgr);
+    t.token.forced_transfer(&a, &b, &(100 * U), &t.mgr);
     t.deposit(1_000);
     assert_eq!(t.claimable(&a), 1_000);
     assert_eq!(t.claimable(&b), 1_000);
@@ -409,7 +416,7 @@ fn random_walk_keeps_the_books_whole() {
             // The token itself refuses some of these (e.g. a frozen wallet);
             // a refused step changes nothing, which the checks below confirm.
             0 => {
-                let _ = t.token.try_mint(a, &(1 + rnd(1_000) as i128), &t.mgr);
+                let _ = t.token.try_mint(a, &((1 + rnd(1_000) as i128) * U), &t.mgr);
             }
             1 => {
                 let bal = t.token.balance(a);
@@ -448,4 +455,77 @@ fn random_walk_keeps_the_books_whole() {
     }
     assert!(deposited > 0 && paid > 0);
     let _ = &t.usdc_admin;
+}
+
+#[test]
+fn only_a_manager_can_deposit() {
+    let t = setup();
+    let a = t.investor();
+    t.mint(&a, 100);
+    let outsider = Address::generate(&t.e);
+    t.usdc_admin.mint(&outsider, &1_000);
+    let r = t.payouts.try_deposit(&t.token.address, &outsider, &100, &String::from_str(&t.e, "x"));
+    assert!(r.is_err());
+    assert_eq!(t.usdc.balance(&outsider), 1_000);
+}
+
+#[test]
+fn deposits_need_one_whole_eligible_unit() {
+    let t = setup();
+    let a = t.investor();
+    t.token.mint(&a, &(U - 1), &t.mgr); // just under one whole token
+    assert_eq!(
+        t.payouts.try_deposit(&t.token.address, &t.issuer, &100, &String::from_str(&t.e, "x")),
+        Err(Ok(PayoutError::NothingEligible.into()))
+    );
+    t.token.mint(&a, &1, &t.mgr);
+    t.deposit(100);
+    assert_eq!(t.claimable(&a), 100);
+}
+
+#[test]
+fn claims_and_pushes_stop_while_the_module_is_unhooked() {
+    let t = setup();
+    let a = t.investor();
+    t.mint(&a, 100);
+    t.deposit(500);
+    t.compliance.remove_module_from(&ComplianceHook::Transferred, &t.payouts.address, &t.mgr);
+    assert_eq!(t.payouts.try_claim(&t.token.address, &a), Err(Ok(PayoutError::NotHooked.into())));
+    assert_eq!(
+        t.payouts.try_push(&t.token.address, &vec![&t.e, a.clone()], &t.mgr),
+        Err(Ok(PayoutError::NotHooked.into()))
+    );
+    t.compliance.add_module_to(&ComplianceHook::Transferred, &t.payouts.address, &t.mgr);
+    assert_eq!(t.claim(&a), 500);
+}
+
+#[test]
+fn push_skips_a_holder_that_cannot_receive_the_asset() {
+    let t = setup();
+    let (a, b) = (t.investor(), t.investor());
+    t.mint(&a, 100);
+    t.mint(&b, 100);
+    t.deposit(1_000);
+    t.usdc_admin.set_authorized(&b, &false); // b can no longer receive USDC
+    let paid = t.payouts.push(&t.token.address, &vec![&t.e, a.clone(), b.clone()], &t.mgr);
+    assert_eq!(paid, 500);
+    assert_eq!(t.usdc.balance(&a), 500);
+    assert_eq!(t.claimable(&b), 500);
+    assert_eq!(t.pool(), 500);
+}
+
+#[test]
+fn a_huge_excluded_treasury_never_overflows() {
+    let t = setup();
+    let (treasury, a) = (t.investor(), t.investor());
+    t.mint(&a, 1);
+    t.mint(&treasury, 1);
+    t.payouts.set_excluded(&t.token.address, &treasury, &true, &t.mgr);
+    // A big deposit over a tiny eligible supply makes the accumulator large...
+    t.deposit(100_000_000_000);
+    // ...but the excluded treasury's balance never enters the multiplication.
+    t.token.mint(&treasury, &(1_000_000_000 * U), &t.mgr);
+    t.token.transfer(&treasury, &treasury, &U);
+    assert_eq!(t.claimable(&treasury), 0);
+    assert_eq!(t.claimable(&a), 100_000_000_000);
 }

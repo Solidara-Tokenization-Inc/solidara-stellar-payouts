@@ -133,15 +133,18 @@ TXKEY=deposit_1 adm $PAY deposit --token $TOKEN --from sp-admin --amount $((1000
 check "alice claimable" $((750*D)) "$(adm $PAY claimable --token $TOKEN --account sp-alice | num)"
 check "bob claimable" $((250*D)) "$(adm $PAY claimable --token $TOKEN --account sp-bob | num)"
 check "treasury claimable (excluded)" 0 "$(adm $PAY claimable --token $TOKEN --account sp-treasury | num)"
+cash() { inv --id $TUSDC --source sp-admin -- balance --id "$1" | num; }   # accounts may hold TUSDC from an earlier run
+A0=$(cash sp-alice)
 TXKEY=claim_alice inv --id $PAY --source sp-alice -- claim --token $TOKEN --holder sp-alice >/dev/null
-check "alice TUSDC after claim" $((750*D)) "$(inv --id $TUSDC --source sp-alice -- balance --id sp-alice | num)"
+check "alice TUSDC received by claim" $((750*D)) $(( $(cash sp-alice) - A0 ))
 expect_fail "treasury → carol (no identity)" inv --id $TOKEN --source sp-treasury -- transfer --from sp-treasury --to sp-carol --amount $((10*D))
 TXKEY=freeze_bob adm $TOKEN set_address_frozen --user_address sp-bob --freeze true --operator sp-admin >/dev/null
 expect_fail "frozen bob claims" inv --id $PAY --source sp-bob -- claim --token $TOKEN --holder sp-bob
 check "push while bob is frozen pays" 0 "$(adm $PAY push --token $TOKEN --holders '["'$(stellar keys address sp-bob)'"]' --operator sp-admin | num)"
 TXKEY=unfreeze_bob adm $TOKEN set_address_frozen --user_address sp-bob --freeze false --operator sp-admin >/dev/null
+B0=$(cash sp-bob)
 TXKEY=push_bob adm $PAY push --token $TOKEN --holders '["'$(stellar keys address sp-bob)'"]' --operator sp-admin >/dev/null
-check "bob TUSDC after push" $((250*D)) "$(inv --id $TUSDC --source sp-bob -- balance --id sp-bob | num)"
+check "bob TUSDC received by push" $((250*D)) $(( $(cash sp-bob) - B0 ))
 TXKEY=transfer_alice_bob inv --id $TOKEN --source sp-alice -- transfer --from sp-alice --to sp-bob --amount $((100*D)) >/dev/null
 TXKEY=deposit_2 adm $PAY deposit --token $TOKEN --from sp-admin --amount $((400*D)) --memo "January rent" >/dev/null
 check "alice claimable after round 2" $((200*D)) "$(adm $PAY claimable --token $TOKEN --account sp-alice | num)"

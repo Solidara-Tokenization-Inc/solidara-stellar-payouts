@@ -37,6 +37,7 @@ const MANAGER_ROLE: Symbol = symbol_short!("manager");
 pub trait RwaTokenView {
     fn balance(e: Env, id: Address) -> i128;
     fn total_supply(e: Env) -> i128;
+    fn decimals(e: Env) -> u32;
     fn is_frozen(e: Env, user_address: Address) -> bool;
     fn identity_verifier(e: Env) -> Address;
     fn compliance(e: Env) -> Address;
@@ -138,6 +139,8 @@ impl PayoutsContract {
         let bal = RwaTokenClient::new(e, &token).balance(&account);
         st::settle(e, &book, &mut h, bal, bal);
         h.excluded = excluded;
+        // Excluded wallets carry no debt; one included again starts earning from now.
+        h.debt_mag = if excluded { 0 } else { st::mul(e, bal, book.acc_mag) };
         book.excluded_supply = if excluded {
             st::add(e, book.excluded_supply, bal)
         } else {
@@ -148,19 +151,22 @@ impl PayoutsContract {
         HolderExcluded { token, account, excluded }.publish(e);
     }
 
-    /// Pays `amount` of the payout asset from `from` to everyone holding
-    /// `token` right now, pro rata. Anyone may fund a payout.
+    /// Pays `amount` of the payout asset from `from` (a manager, i.e. the
+    /// issuer) to everyone holding `token` right now, pro rata.
     pub fn deposit(e: &Env, token: Address, from: Address, amount: i128, memo: String) -> u32 {
         from.require_auth();
+        access_control::ensure_role(e, &MANAGER_ROLE, &from);
         if amount <= 0 {
             panic_with_error!(e, PayoutError::InvalidAmount);
         }
         let mut book = st::book(e, &token);
         Self::require_hooked(e, &token);
 
-        let supply = RwaTokenClient::new(e, &token).total_supply();
-        let eligible = st::sub(e, supply, book.excluded_supply);
-        if eligible <= 0 {
+        let t = RwaTokenClient::new(e, &token);
+        let eligible = st::sub(e, t.total_supply(), book.excluded_supply);
+        // At least one whole unit must share a deposit: a deposit over a dust
+        // supply would inflate the accumulator until later balances overflow.
+        if eligible < 10i128.pow(t.decimals()) {
             panic_with_error!(e, PayoutError::NothingEligible);
         }
 
@@ -195,12 +201,13 @@ impl PayoutsContract {
     /// claim once that is fixed.
     pub fn claim(e: &Env, token: Address, holder: Address) -> i128 {
         holder.require_auth();
+        Self::require_hooked(e, &token);
         let t = RwaTokenClient::new(e, &token);
         if t.is_frozen(&holder) {
             panic_with_error!(e, PayoutError::HolderFrozen);
         }
         IdentityVerifierClient::new(e, &t.identity_verifier()).verify_identity(&holder);
-        let paid = Self::pay(e, &token, &holder);
+        let paid = Self::pay(e, &token, &holder, true);
         if paid == 0 {
             panic_with_error!(e, PayoutError::NothingToClaim);
         }
@@ -208,10 +215,11 @@ impl PayoutsContract {
     }
 
     /// The issuer pays a list of holders without waiting for them to claim.
-    /// Holders that are frozen, unverified or owed nothing are skipped.
-    /// Returns the total paid.
+    /// Holders that are frozen, unverified, owed nothing or unable to receive
+    /// the payout asset (e.g. no trustline) are skipped. Returns the total paid.
     #[only_role(operator, "manager")]
     pub fn push(e: &Env, token: Address, holders: Vec<Address>, operator: Address) -> i128 {
+        Self::require_hooked(e, &token);
         let t = RwaTokenClient::new(e, &token);
         let verifier = IdentityVerifierClient::new(e, &t.identity_verifier());
         let mut total = 0i128;
@@ -219,7 +227,7 @@ impl PayoutsContract {
             if t.is_frozen(&h) || !matches!(verifier.try_verify_identity(&h), Ok(Ok(()))) {
                 continue;
             }
-            total = st::add(e, total, Self::pay(e, &token, &h));
+            total = st::add(e, total, Self::pay(e, &token, &h, false));
         }
         total
     }
@@ -257,7 +265,7 @@ impl PayoutsContract {
     }
 
     /// True when this module is on all three hooks of `token`'s compliance
-    /// contract, which deposits require.
+    /// contract. Deposits, claims and pushes all require it.
     pub fn is_hooked(e: &Env, token: Address) -> bool {
         let Some(compliance) = Self::bound_compliance(e, &token) else { return false };
         let c = ComplianceViewClient::new(e, &compliance);
@@ -283,7 +291,10 @@ impl PayoutsContract {
         }
     }
 
-    fn pay(e: &Env, token: &Address, account: &Address) -> i128 {
+    /// Pays `account` what it is owed. `strict` (claim) panics if the payout
+    /// asset transfer fails; otherwise (push) the holder is skipped and its
+    /// share stays owed.
+    fn pay(e: &Env, token: &Address, account: &Address, strict: bool) -> i128 {
         let Some(mut book) = st::try_book(e, token) else { return 0 };
         let mut h = st::holder(e, token, account);
         let bal = RwaTokenClient::new(e, token).balance(account);
@@ -293,12 +304,23 @@ impl PayoutsContract {
             st::set_holder(e, token, account, &h);
             return 0;
         }
+        // Never pay out more than this token's own pool, even if its books
+        // were somehow wrong: other tokens' funds sit in the same contract.
+        if amount > book.pool {
+            panic_with_error!(e, PayoutError::PoolShortfall);
+        }
+        let asset = TokenClient::new(e, &book.asset);
+        let me = e.current_contract_address();
+        if strict {
+            asset.transfer(&me, account, &amount);
+        } else if asset.try_transfer(&me, account, &amount).is_err() {
+            return 0;
+        }
         h.owed_mag = st::sub(e, h.owed_mag, st::mul(e, amount, SCALE));
         book.pool = st::sub(e, book.pool, amount);
         book.total_paid = st::add(e, book.total_paid, amount);
         st::set_holder(e, token, account, &h);
         st::set_book(e, token, &book);
-        TokenClient::new(e, &book.asset).transfer(&e.current_contract_address(), account, &amount);
         PayoutClaimed { token: token.clone(), holder: account.clone(), amount }.publish(e);
         amount
     }

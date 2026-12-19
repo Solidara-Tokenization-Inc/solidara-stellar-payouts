@@ -20,6 +20,8 @@ export type Net = { rpcUrl: string; passphrase: string };
 export class Chain {
   readonly server: rpc.Server;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Submissions waiting in the queue, so the server can refuse when it is backed up. */
+  pending = 0;
 
   constructor(readonly net: Net, readonly admin: Keypair) {
     this.server = new rpc.Server(net.rpcUrl, { allowHttp: net.rpcUrl.startsWith("http://") });
@@ -94,7 +96,8 @@ export class Chain {
 
   /** Runs `fn` after every earlier admin submission has settled. */
   serial<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(fn, fn);
+    this.pending++;
+    const run = this.queue.then(fn, fn).finally(() => { this.pending--; });
     this.queue = run.catch(() => undefined);
     return run;
   }

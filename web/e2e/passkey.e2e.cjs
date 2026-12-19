@@ -43,7 +43,7 @@ const shot = async (page, n) => { await page.screenshot({ path: `${__dirname}/ou
   const btn = page.getByRole('button', { name: /Claim .* with Face ID/ });
   console.log('button', await btn.textContent());
   await btn.click();
-  await page.getByText('Paid. It is in your wallet.').waitFor({ timeout: 120000 }).catch(async e => { await shot(page, 'x-claim-fail'); throw e; });
+  await page.getByText('Paid. It is in your wallet.').waitFor({ timeout: 120000 }).catch(async e => { await shot(page, 'x-claim-fail'); console.log('LOGS\n' + logs.join('\n')); throw e; });
   await shot(page, '4-paid');
   console.log('receipt', await page.locator('.receipt').first().textContent());
   const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());

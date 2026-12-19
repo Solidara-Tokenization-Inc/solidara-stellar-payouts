@@ -135,10 +135,14 @@ pub fn sub(e: &Env, a: i128, b: i128) -> i128 {
 /// last change, then sets its debt for `new_balance`. Excluded wallets earn
 /// nothing but keep whatever they were owed before they were excluded.
 pub fn settle(e: &Env, b: &Book, h: &mut Holder, balance: i128, new_balance: i128) {
-    if !h.excluded {
-        let earned = sub(e, mul(e, balance, b.acc_mag), h.debt_mag);
-        h.owed_mag = add(e, h.owed_mag, earned);
+    if h.excluded {
+        // Excluded wallets earn nothing and carry no debt, so a large excluded
+        // balance (a treasury) never enters the multiplication.
+        h.debt_mag = 0;
+        return;
     }
+    let earned = sub(e, mul(e, balance, b.acc_mag), h.debt_mag);
+    h.owed_mag = add(e, h.owed_mag, earned);
     h.debt_mag = mul(e, new_balance, b.acc_mag);
 }
 

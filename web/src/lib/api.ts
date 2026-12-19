@@ -43,11 +43,16 @@ export type Position = {
 
 export type Holder = Position & { label: string };
 
+export const demoCode = {
+  get: () => sessionStorage.getItem("solidara-demo-code") ?? "",
+  set: (c: string) => sessionStorage.setItem("solidara-demo-code", c),
+};
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: init?.body ? { "content-type": "application/json" } : undefined,
-  });
+  const headers: Record<string, string> = {};
+  if (init?.body) headers["content-type"] = "application/json";
+  if (path.startsWith("/api/issuer/") && demoCode.get()) headers["x-demo-code"] = demoCode.get();
+  const res = await fetch(path, { ...init, headers });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((body as { error?: string }).error ?? `request failed (${res.status})`);
   return body as T;
