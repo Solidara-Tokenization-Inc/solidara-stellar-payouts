@@ -55,6 +55,17 @@ export function refuseReason(func: xdr.HostFunction, auth: xdr.SorobanAuthorizat
   return "uploading wasm is not sponsored";
 }
 
+/** A signature that expires before the transaction can land would pass
+ * simulation, then fail on-chain at the sponsor's expense, over and over. */
+export function expiresTooSoon(auth: xdr.SorobanAuthorizationEntry[], latestLedger: number, margin = 10): string | null {
+  for (const a of auth) {
+    const c = a.toXdrObject().credentials as { address?: { signatureExpirationLedger: number }; addressV2?: { signatureExpirationLedger: number } };
+    const exp = (c.address ?? c.addressV2)?.signatureExpirationLedger ?? 0;
+    if (exp < latestLedger + margin) return "signature expires too soon; sign again";
+  }
+  return null;
+}
+
 const sameAuth = (a: xdr.SorobanAuthorizationEntry[], b: xdr.SorobanAuthorizationEntry[]) => {
   const enc = (l: xdr.SorobanAuthorizationEntry[]) => l.map((x) => x.toXDR("base64")).sort().join("|");
   return enc(a) === enc(b);
@@ -78,16 +89,7 @@ export async function relay(fee: Chain, policy: RelayPolicy, body: unknown): Pro
     return { success: false, status: 400, error: "malformed func or auth" };
   }
   let why = refuseReason(func, auth, policy);
-  if (!why && auth.length) {
-    // A signature that expires before the transaction can land would pass
-    // simulation, then fail on-chain at the sponsor's expense, over and over.
-    const latest = (await fee.server.getLatestLedger()).sequence;
-    for (const a of auth) {
-      const c = a.toXdrObject().credentials as { address?: { signatureExpirationLedger: number }; addressV2?: { signatureExpirationLedger: number } };
-      const exp = (c.address ?? c.addressV2)?.signatureExpirationLedger ?? 0;
-      if (exp < latest + 10) { why = "signature expires too soon; sign again"; break; }
-    }
-  }
+  if (!why && auth.length) why = expiresTooSoon(auth, (await fee.server.getLatestLedger()).sequence);
   if (why) {
     if (process.env.RELAY_DEBUG) console.log("refused:", why, JSON.stringify(auth.map((a) => a.toXdrObject()), (_k, v) => typeof v === "bigint" ? v.toString() : v instanceof Uint8Array ? Buffer.from(v).toString("hex") : v).slice(0, 3000));
     return { success: false, status: 403, error: why };

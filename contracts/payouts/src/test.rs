@@ -529,3 +529,40 @@ fn a_huge_excluded_treasury_never_overflows() {
     assert_eq!(t.claimable(&treasury), 0);
     assert_eq!(t.claimable(&a), 100_000_000_000);
 }
+
+#[test]
+fn a_deposit_that_would_overflow_later_hooks_is_refused() {
+    let t = setup();
+    let (treasury, a) = (t.investor(), t.investor());
+    t.mint(&a, 1);
+    t.mint(&treasury, 1_000_000_000_000); // 1e12 whole tokens, excluded
+    t.payouts.set_excluded(&t.token.address, &treasury, &true, &t.mgr);
+    t.usdc_admin.mint(&t.issuer, &1_000_000_000_000_000);
+    // 1e15 over one eligible token: acc ≈ 1e26, and 1e19 total units × 1e26 overflows.
+    assert_eq!(
+        t.payouts.try_deposit(&t.token.address, &t.issuer, &1_000_000_000_000_000, &String::from_str(&t.e, "x")),
+        Err(Ok(PayoutError::MathOverflow.into()))
+    );
+    t.deposit(1_000); // a normal deposit still works
+    assert_eq!(t.claimable(&a), 1_000);
+}
+
+#[test]
+fn push_skips_and_claim_refuses_a_shortfall_instead_of_overpaying() {
+    // Corrupt the books on purpose: unhook, move units unseen, re-hook.
+    let t = setup();
+    let (a, b) = (t.investor(), t.investor());
+    t.mint(&a, 100);
+    t.mint(&b, 100);
+    t.deposit(1_000);
+    assert_eq!(t.claim(&a), 500);
+    t.compliance.remove_module_from(&ComplianceHook::Transferred, &t.payouts.address, &t.mgr);
+    t.token.transfer(&a, &b, &(100 * U)); // the module does not see this
+    t.compliance.add_module_to(&ComplianceHook::Transferred, &t.payouts.address, &t.mgr);
+    // b now looks owed 1,000 but the pool only holds 500.
+    assert_eq!(t.claimable(&b), 1_000);
+    assert_eq!(t.payouts.push(&t.token.address, &vec![&t.e, b.clone()], &t.mgr), 0);
+    assert_eq!(t.payouts.try_claim(&t.token.address, &b), Err(Ok(PayoutError::PoolShortfall.into())));
+    assert_eq!(t.pool(), 500);
+    assert_eq!(t.usdc.balance(&t.payouts.address), 500);
+}

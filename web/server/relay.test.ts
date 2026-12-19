@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { refuseReason, type RelayPolicy } from "./relay.ts";
+import { expiresTooSoon, refuseReason, type RelayPolicy } from "./relay.ts";
 
 const PAYOUTS = StrKey.encodeContract(Buffer.alloc(32, 1));
 const TOKEN = StrKey.encodeContract(Buffer.alloc(32, 2));
@@ -86,4 +86,11 @@ test("sponsors only smart-account deployments", () => {
   assert.equal(refuseReason(deploy(ACCOUNT_WASM), [], policy), null);
   assert.match(refuseReason(deploy("cd".repeat(32)), [], policy) ?? "", /not a smart account/);
   assert.match(refuseReason(deploy(ACCOUNT_WASM), [sourceAuth(PAYOUTS, "x")], policy) ?? "", /address/);
+});
+
+test("refuses signatures that expire within 10 ledgers", () => {
+  const entry = addressAuth(WALLET, PAYOUTS, "claim"); // expires at ledger 100
+  assert.equal(expiresTooSoon([entry], 50), null);
+  assert.match(expiresTooSoon([entry], 95) ?? "", /expires too soon/);
+  assert.match(expiresTooSoon([entry], 100) ?? "", /expires too soon/);
 });

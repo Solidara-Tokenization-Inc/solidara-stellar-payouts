@@ -257,18 +257,23 @@ export { onboard, offering, position, routes };
 // ---- abuse limits (a demo can be reachable from the internet) ----
 const LOOPBACK = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
 const fromLoopback = (req: IncomingMessage) => LOOPBACK.includes(req.socket.remoteAddress ?? "");
-/** The client's address. Forwarding headers are only believed from a proxy on this machine, right-most entry first. */
+/** The client's address. Forwarding headers are only believed from a proxy on this machine, right-most entry first.
+ * IPv6 addresses count per /64, so one host cannot rotate through its own block. */
 const clientIp = (req: IncomingMessage) => {
+  let ip = req.socket.remoteAddress || "?";
   if (fromLoopback(req)) {
     const xff = String(req.headers["x-forwarded-for"] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     const fwd = String(req.headers["cf-connecting-ip"] ?? "") || xff[xff.length - 1];
-    if (fwd) return fwd;
+    if (fwd) ip = fwd;
   }
-  return req.socket.remoteAddress || "?";
+  if (ip.includes(":") && !ip.startsWith("::ffff:")) ip = ip.split(":").slice(0, 4).join(":") + "::/64";
+  return ip;
 };
-/** A browser or tool on this machine talking to this server directly (no proxy, local Host). */
+const PROXY_HEADERS = ["cf-connecting-ip", "x-forwarded-for", "forwarded", "x-real-ip", "via", "x-forwarded-host", "x-forwarded-proto"];
+/** A browser or tool on this machine talking to this server directly (no proxy, local Host).
+ * When HOST is set to anything but loopback (a proxy may be in front), nothing counts as local. */
 const isLocal = (req: IncomingMessage) =>
-  fromLoopback(req) && !req.headers["cf-connecting-ip"] && !req.headers["x-forwarded-for"] && !req.headers["forwarded"] &&
+  LOOPBACK.includes(HOST) && fromLoopback(req) && PROXY_HEADERS.every((h) => !req.headers[h]) &&
   /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(String(req.headers.host ?? ""));
 /** Origin must be absent or this same local origin (blocks other sites' pages posting to localhost). */
 const sameOrigin = (req: IncomingMessage) => {
@@ -286,8 +291,16 @@ function limited(bucket: string, ip: string, max: number, windowMs: number): boo
   while (hits.size > 10_000) hits.delete(hits.keys().next().value as string);
   return recent.length > max;
 }
-/** Server-wide hourly caps, whatever addresses requests come from. */
+/** Server-wide hourly caps, whatever addresses requests come from. Kept apart from the per-address map so eviction never resets them. */
 const GLOBAL: Record<string, number> = { send: 600, onboard: 60, issuer: 300, "bad-code": 50 };
+const globalHits = new Map<string, number[]>();
+function globalLimited(bucket: string): boolean {
+  const now = Date.now();
+  const recent = (globalHits.get(bucket) ?? []).filter((t) => now - t < 60 * 60_000);
+  recent.push(now);
+  globalHits.set(bucket, recent);
+  return recent.length > (GLOBAL[bucket] ?? 1000);
+}
 const LIMITS: Record<string, [string, number, number]> = {
   "POST /api/send": ["send", 30, 10 * 60_000],
   "POST /api/onboard": ["onboard", 4, 60 * 60_000],
@@ -315,14 +328,14 @@ export const server = createServer(async (req, res) => {
       const ok = ISSUER_DEMO_CODE !== "" && code.length === ISSUER_DEMO_CODE.length &&
         timingSafeEqual(Buffer.from(code), Buffer.from(ISSUER_DEMO_CODE));
       if (!ok) {
-        if (limited("bad-code", clientIp(req), 10, 60 * 60_000) || limited("bad-code", "*", GLOBAL["bad-code"], 60 * 60_000)) {
+        if (limited("bad-code", clientIp(req), 10, 60 * 60_000) || globalLimited("bad-code")) {
           return json(res, 429, { error: "Too many wrong codes. Try again later." });
         }
         return json(res, 401, { error: "The issuer console works on this machine only, or with the demo code." });
       }
     }
     const lim = LIMITS[name];
-    if (lim && (limited(lim[0], clientIp(req), lim[1], lim[2]) || limited(lim[0], "*", GLOBAL[lim[0]] ?? 1000, 60 * 60_000))) {
+    if (lim && (limited(lim[0], clientIp(req), lim[1], lim[2]) || globalLimited(lim[0]))) {
       return json(res, 429, { success: false, error: "Too many requests. Try again in a few minutes." });
     }
     if (req.method === "POST" && (chain.pending > 25 || feeChain.pending > 25)) return json(res, 503, { success: false, error: "Busy. Try again in a minute." });

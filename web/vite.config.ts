@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   define: { global: "globalThis" },
-  server: { port: 5173, proxy: { "/api": "http://localhost:8799" } },
+  // changeOrigin stays false: the demo server checks that Host and Origin match.
+  server: { port: 5173, proxy: { "/api": { target: "http://127.0.0.1:8799", changeOrigin: false } } },
   build: { outDir: "dist", sourcemap: false },
 });

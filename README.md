@@ -50,7 +50,7 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 
 | Part | Status |
 |---|---|
-| `contracts/payouts` (the payouts compliance module and its 21 tests) | **New** (Dec 19 2026) |
+| `contracts/payouts` (the payouts compliance module and its 23 tests) | **New** (Dec 19 2026) |
 | `scripts/deploy-testnet.sh`, `scripts/write-web-env.sh`, `scripts/demo.sh` | **New**. The deploy script is adapted from Solidara's November Stellar deploy script. |
 | `web/` (passkey investor statement, issuer console, demo server and fee relayer, JS claim signer, e2e test) | **New** |
 | `vendor/oz-rwa-*` | **Pre-existing, unchanged**: OpenZeppelin Stellar Contracts v0.8.0 RWA examples (MIT, `vendor/LICENSE-OPENZEPPELIN`) as Solidara deployed them in November 2026 (the token and compliance take several managers). Used to test against the real token and to deploy a complete stack. |
@@ -59,7 +59,7 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 
 - **KYC is a stand-in.** "Create a passkey" triggers `/api/onboard`, which deploys an identity, signs KYC and AML claims with a demo claim key, registers the wallet and mints 100 units. In production, Solidara issues those claims after a real identity check; the on-chain checks are the same.
 - **TUSDC is a test dollar** issued by the deploy script, so anyone can run the demo without a faucet. The module works with any Stellar Asset Contract (USDC, EURC, PYUSD and so on).
-- **The issuer console signs with the demo issuer key on the server**, and only answers a browser on the same machine talking to it directly (or requests carrying `ISSUER_DEMO_CODE`, if you set one). The server listens on 127.0.0.1 unless you set `HOST`. In production the issuer signs with their own wallet.
+- **The issuer console signs with the demo issuer key on the server**, and only answers a browser on the same machine talking to it directly (or requests carrying `ISSUER_DEMO_CODE`, if you set one). The server listens on 127.0.0.1 unless you set `HOST`; once `HOST` is set (a proxy may be in front), nothing counts as local and the console needs the code. In production the issuer signs with their own wallet.
 - **Identities are held by the platform** (owner = the issuer account), as an ERC-3643 agent would.
 - The contracts are **not audited**.
 
@@ -80,7 +80,7 @@ Transactions from the scripted scenario (all in `deployments/testnet.json`):
 | Alice claims 750 TUSDC | [`3c96254d39c01ded0823273935625a8d6f249460d2047aa57e600826d044940d`](https://stellar.expert/explorer/testnet/tx/3c96254d39c01ded0823273935625a8d6f249460d2047aa57e600826d044940d) |
 | Bob frozen (his claim is rejected, the push skips him) | [`98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd`](https://stellar.expert/explorer/testnet/tx/98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd) |
 | Bob unfrozen, issuer pushes his 250 TUSDC | [`50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c`](https://stellar.expert/explorer/testnet/tx/50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c) |
-| A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`0873758ddeec2e58a164d9419f9143d2b8840aca1024ffe839786474d80fa7f7`](https://stellar.expert/explorer/testnet/tx/0873758ddeec2e58a164d9419f9143d2b8840aca1024ffe839786474d80fa7f7) |
+| A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`d4d90abd431f126703e481d949c906ddd9a44bdc319b188c81be465194fad03f`](https://stellar.expert/explorer/testnet/tx/d4d90abd431f126703e481d949c906ddd9a44bdc319b188c81be465194fad03f) |
 
 ## How to run
 
@@ -98,7 +98,7 @@ It builds the contracts, deploys a complete fresh stack to testnet with your own
 
 ```bash
 stellar contract build                       # all contracts → target/wasm32v1-none/release
-cargo test -p solidara-payouts               # 21 tests, against the real OZ token + compliance
+cargo test -p solidara-payouts               # 23 tests, against the real OZ token + compliance
 ./scripts/deploy-testnet.sh                  # prints the plan; add --execute to deploy and run the scenario
 ./scripts/deploy-testnet.sh --execute        # writes deployments/testnet.json; fails loudly if a check fails
 ./scripts/write-web-env.sh                   # writes web/.env (git-ignored) from your sp-admin key
@@ -130,7 +130,7 @@ npm run e2e                                  # in another terminal: full passkey
 - A token has one payout asset. Paying in a second currency needs a second module instance.
 - The module must be on all three hooks from the first deposit. If it is ever removed from a hook, deposits, claims and pushes stop rather than paying on stale balances. Re-adding it after transfers went unseen would misattribute earnings within that token's pool (never beyond it), so treat removal as permanent.
 - There is no time-weighting: a unit bought just before a deposit earns a full share of it, like a dividend record date at the moment of payment.
-- Amounts are 128-bit fixed point. A deposit over a very small eligible supply followed by very large balances can overflow; that reverts the transaction instead of miscounting, and the one-whole-unit minimum keeps it far from real use.
+- Amounts are 128-bit fixed point. A deposit over a very small eligible supply followed by very large balances can overflow; that reverts the transaction instead of miscounting, and the one-whole-unit minimum keeps it far from real use. A deposit is refused if it would already overflow at the current total supply; a very large deposit over a very small eligible supply also caps how far the supply can later grow (a mint past that point reverts).
 - Holders who earned before an exclusion keep it, and exclusion is not retroactive. Both are deliberate.
 - The demo server is a demo. It has per-address and server-wide hourly limits, a queue cap, and onboards each wallet once, but someone with many fresh wallets can still collect demo units, and a determined flood can keep it busy. Its issuer key and fee key are testnet keys.
 - The deploy script passes the demo claim key to the vendored claim signer on the command line, so it is visible to other users of the same machine while it runs. It is a testnet demo key.
