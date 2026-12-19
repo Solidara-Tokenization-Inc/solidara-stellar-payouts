@@ -38,6 +38,9 @@ const ISSUER_DEMO_CODE = process.env.ISSUER_DEMO_CODE ?? "";
 if (ISSUER_DEMO_CODE && ISSUER_DEMO_CODE.length < 22) throw new Error("ISSUER_DEMO_CODE must be at least 22 characters (about 128 bits), e.g. openssl rand -base64 24");
 // Listen on this machine only unless HOST is set (for example behind a reverse proxy).
 const HOST = process.env.HOST ?? "127.0.0.1";
+// Opt-in: let a browser on this machine use the issuer console without the code.
+// Leave it off whenever a reverse proxy fronts this server.
+const ISSUER_LOCAL = process.env.ISSUER_LOCAL === "1";
 const CLAIM_SEED = env("SP_CLAIM_KEY_HEX");
 const PORT = Number(env("PORT", "8799"));
 
@@ -266,15 +269,25 @@ const clientIp = (req: IncomingMessage) => {
     const fwd = String(req.headers["cf-connecting-ip"] ?? "") || xff[xff.length - 1];
     if (fwd) ip = fwd;
   }
-  if (ip.includes(":") && !ip.startsWith("::ffff:")) ip = ip.split(":").slice(0, 4).join(":") + "::/64";
+  if (ip.includes(":") && !ip.startsWith("::ffff:")) ip = ipv6Prefix64(ip);
   return ip;
 };
+/** "2001:db8::1:2:3:4" → "2001:0db8:0000:0000::/64" (expands :: first). */
+function ipv6Prefix64(ip: string): string {
+  const [head, tail = ""] = ip.toLowerCase().split("%")[0].split("::");
+  const h = head ? head.split(":") : [];
+  const t = ip.includes("::") ? (tail ? tail.split(":") : []) : [];
+  const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
+  return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
+}
 const PROXY_HEADERS = ["cf-connecting-ip", "x-forwarded-for", "forwarded", "x-real-ip", "via", "x-forwarded-host", "x-forwarded-proto"];
-/** A browser or tool on this machine talking to this server directly (no proxy, local Host).
- * When HOST is set to anything but loopback (a proxy may be in front), nothing counts as local. */
+/** A browser on this machine talking to this server directly: ISSUER_LOCAL=1, bound to
+ * loopback, a loopback socket, a local Host, no proxy headers, and a matching Origin
+ * (a browser sends one; curl through a proxy or a Host-rewriting proxy does not match). */
 const isLocal = (req: IncomingMessage) =>
-  LOOPBACK.includes(HOST) && fromLoopback(req) && PROXY_HEADERS.every((h) => !req.headers[h]) &&
-  /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(String(req.headers.host ?? ""));
+  ISSUER_LOCAL && LOOPBACK.includes(HOST) && fromLoopback(req) && PROXY_HEADERS.every((h) => !req.headers[h]) &&
+  /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(String(req.headers.host ?? "")) &&
+  !!req.headers.origin && sameOrigin(req);
 /** Origin must be absent or this same local origin (blocks other sites' pages posting to localhost). */
 const sameOrigin = (req: IncomingMessage) => {
   const o = req.headers.origin;
@@ -284,7 +297,7 @@ const hits = new Map<string, number[]>();
 function limited(bucket: string, ip: string, max: number, windowMs: number): boolean {
   const key = `${bucket}:${ip}`, now = Date.now();
   const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
-  recent.push(now);
+  if (recent.length <= max) recent.push(now); // over the limit: refuse without growing
   hits.delete(key);
   hits.set(key, recent);
   // Evict the oldest keys instead of resetting every limit at once.
@@ -297,7 +310,7 @@ const globalHits = new Map<string, number[]>();
 function globalLimited(bucket: string): boolean {
   const now = Date.now();
   const recent = (globalHits.get(bucket) ?? []).filter((t) => now - t < 60 * 60_000);
-  recent.push(now);
+  if (recent.length <= (GLOBAL[bucket] ?? 1000)) recent.push(now);
   globalHits.set(bucket, recent);
   return recent.length > (GLOBAL[bucket] ?? 1000);
 }

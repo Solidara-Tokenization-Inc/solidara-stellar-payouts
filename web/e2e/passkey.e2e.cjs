@@ -35,7 +35,7 @@ const shot = async (page, n) => { await page.screenshot({ path: `${__dirname}/ou
   const wallet = await page.locator('.foot a.mono').first().textContent();
   console.log('wallet', wallet);
   // issuer pays a round
-  const dep = await (await fetch(BASE + '/api/issuer/deposit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ amount: 300, memo: 'March rent' }) })).json();
+  const dep = await (await fetch(BASE + '/api/issuer/deposit', { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify({ amount: 300, memo: 'March rent' }) })).json();
   console.log('deposit', JSON.stringify(dep));
   await page.reload();
   await page.getByText('Your share is waiting').waitFor({ timeout: 60000 });
@@ -46,7 +46,7 @@ const shot = async (page, n) => { await page.screenshot({ path: `${__dirname}/ou
   await page.getByText('Paid. It is in your wallet.').waitFor({ timeout: 120000 }).catch(async e => { await shot(page, 'x-claim-fail'); console.log('LOGS\n' + logs.join('\n')); throw e; });
   await shot(page, '4-paid');
   console.log('receipt', await page.locator('.receipt').first().textContent());
-  const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+  const post = (path, body) => fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify(body) }).then(r => r.json());
   await post('/api/issuer/deposit', { amount: 60, memo: 'April rent' });
   console.log('freeze', JSON.stringify(await post('/api/issuer/freeze', { account: wallet, frozen: true })));
   await page.reload();

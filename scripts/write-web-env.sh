@@ -15,7 +15,9 @@ umask 077
   echo "SP_ADMIN_SECRET=$(stellar keys show sp-admin)"
   echo "SP_CLAIM_KEY_HEX=$(tr -d '\n' < "$KEYFILE")"
   echo "SP_FEE_SECRET=$(stellar keys show sp-fee)"
-  echo "# Optional: allow the issuer console from other machines with this code (X-Demo-Code)."
+  echo "# Lets a browser on this machine use the issuer console without a code. Remove it if a reverse proxy fronts this server."
+  echo "ISSUER_LOCAL=1"
+  echo "# Optional: allow the issuer console from other machines with this code (X-Demo-Code, 22+ characters)."
   echo "# ISSUER_DEMO_CODE="
 } > web/.env
 echo "wrote web/.env"
