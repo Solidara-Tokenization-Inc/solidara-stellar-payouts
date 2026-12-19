@@ -1,0 +1,22 @@
+{
+  "name": "solidara-payouts-web",
+  "version": "0.1.0",
+  "scripts": {
+    "server": "tsx server/index.ts",
+    "test:server": "tsx --test server/*.test.ts",
+    "typecheck": "tsc --noEmit -p server"
+  },
+  "license": "MIT",
+  "description": "Solidara Payouts demo: passkey investors claim rent from a Stellar RWA token",
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0",
+    "smart-account-kit": "^0.11.1"
+  },
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
