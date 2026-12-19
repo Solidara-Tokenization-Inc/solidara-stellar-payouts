@@ -11,7 +11,7 @@ exclude = ["vendor/oz-rwa-sign-claim"]
 [workspace.package]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/DiamondzShadow/solidara-stellar-payouts"
+repository = "https://github.com/Solidara-Tokenization-Inc/solidara-stellar-payouts"
 version = "0.1.0"
 authors = ["Diamondz Shadow"]
 
