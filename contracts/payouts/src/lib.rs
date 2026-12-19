@@ -1,0 +1,34 @@
+#![no_std]
+//! Solidara Payouts: pro-rata stablecoin payouts for RWA tokens on Soroban,
+//! built as an OpenZeppelin RWA compliance module. See `contract.rs`.
+
+use soroban_sdk::contracterror;
+
+pub mod contract;
+pub mod storage;
+
+#[cfg(test)]
+mod test;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum PayoutError {
+    /// No payout asset has been configured for this token.
+    NotConfigured = 4100,
+    /// The payout asset cannot change after the first deposit.
+    AssetLocked = 4101,
+    /// The module is not on all three compliance hooks, or the token now
+    /// routes through a different compliance contract.
+    NotHooked = 4102,
+    /// No eligible supply to share a deposit across.
+    NothingEligible = 4103,
+    /// Amounts must be positive.
+    InvalidAmount = 4104,
+    /// The holder has nothing to claim.
+    NothingToClaim = 4105,
+    /// The holder's wallet is frozen by the issuer.
+    HolderFrozen = 4106,
+    /// Arithmetic overflow.
+    MathOverflow = 4107,
+}

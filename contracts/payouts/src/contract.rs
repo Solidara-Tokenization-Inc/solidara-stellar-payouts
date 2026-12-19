@@ -1,0 +1,386 @@
+//! Solidara Payouts: a compliance module that pays stablecoin distributions
+//! (rent, coupons, dividends) to the holders of an RWA token, pro rata.
+//!
+//! How it fits the OpenZeppelin RWA stack: the issuer registers this module on
+//! the token's compliance contract for the `Transferred`, `Created` and
+//! `Destroyed` hooks. From then on the module sees every balance change, so a
+//! deposit is shared by everyone holding at that moment, with no snapshot, no
+//! Merkle tree and no loop over holders. Holders claim whenever they like (a
+//! passkey smart account works, since `claim` only needs `holder.require_auth`),
+//! or the issuer pushes payments to a list of holders.
+//!
+//! Compliance is re-checked when money moves, not just when the token moves: a
+//! frozen or no-longer-verified wallet cannot collect, and what it earned stays
+//! in the pool for it. A lost wallet recovered through `recover_balance` takes
+//! its unpaid payouts with it to the new wallet.
+
+use soroban_sdk::{
+    contract, contractclient, contractevent, contractimpl, panic_with_error, symbol_short,
+    token::TokenClient, Address, Env, String, Symbol, Vec,
+};
+use stellar_access::access_control::{self as access_control, AccessControl};
+use stellar_macros::{only_admin, only_role};
+use stellar_tokens::rwa::compliance::{
+    modules::{storage as module_storage, ComplianceModule},
+    AccountSnapshot, ComplianceHook, TransferKind,
+};
+
+use crate::{
+    storage::{self as st, Book, Holder, Round, SCALE},
+    PayoutError,
+};
+
+const MANAGER_ROLE: Symbol = symbol_short!("manager");
+
+/// The read calls this module makes on the RWA token, outside its hooks.
+#[contractclient(name = "RwaTokenClient")]
+pub trait RwaTokenView {
+    fn balance(e: Env, id: Address) -> i128;
+    fn total_supply(e: Env) -> i128;
+    fn is_frozen(e: Env, user_address: Address) -> bool;
+    fn identity_verifier(e: Env) -> Address;
+    fn compliance(e: Env) -> Address;
+}
+
+#[contractclient(name = "IdentityVerifierClient")]
+pub trait IdentityVerifierView {
+    fn verify_identity(e: Env, account: Address);
+}
+
+#[contractclient(name = "ComplianceViewClient")]
+pub trait ComplianceView {
+    fn is_module_registered(e: Env, hook: ComplianceHook, module: Address) -> bool;
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutConfigured {
+    #[topic]
+    pub token: Address,
+    pub asset: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutDeposited {
+    #[topic]
+    pub token: Address,
+    #[topic]
+    pub round: u32,
+    pub from: Address,
+    pub amount: i128,
+    pub eligible_supply: i128,
+    pub memo: String,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutClaimed {
+    #[topic]
+    pub token: Address,
+    #[topic]
+    pub holder: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HolderExcluded {
+    #[topic]
+    pub token: Address,
+    #[topic]
+    pub account: Address,
+    pub excluded: bool,
+}
+
+#[contract]
+pub struct PayoutsContract;
+
+#[contractimpl]
+impl PayoutsContract {
+    pub fn __constructor(e: &Env, admin: Address, manager: Address) {
+        access_control::set_admin(e, &admin);
+        access_control::grant_role_no_auth(e, &manager, &MANAGER_ROLE, &admin);
+    }
+
+    /// Sets the stablecoin that `token` pays out in. It can be changed only
+    /// until the first deposit.
+    #[only_role(operator, "manager")]
+    pub fn configure(e: &Env, token: Address, asset: Address, operator: Address) {
+        let book = match st::try_book(e, &token) {
+            Some(b) if b.rounds > 0 => panic_with_error!(e, PayoutError::AssetLocked),
+            Some(b) => Book { asset: asset.clone(), ..b },
+            None => Book {
+                asset: asset.clone(),
+                acc_mag: 0,
+                carry_mag: 0,
+                excluded_supply: 0,
+                pool: 0,
+                total_deposited: 0,
+                total_paid: 0,
+                rounds: 0,
+            },
+        };
+        st::set_book(e, &token, &book);
+        PayoutConfigured { token, asset }.publish(e);
+    }
+
+    /// Excludes `account` from future payouts (or includes it again), e.g. the
+    /// issuer's treasury holding unsold units. Whatever it earned before
+    /// stays claimable.
+    #[only_role(operator, "manager")]
+    pub fn set_excluded(e: &Env, token: Address, account: Address, excluded: bool, operator: Address) {
+        let mut book = st::book(e, &token);
+        let mut h = st::holder(e, &token, &account);
+        if h.excluded == excluded {
+            return;
+        }
+        let bal = RwaTokenClient::new(e, &token).balance(&account);
+        st::settle(e, &book, &mut h, bal, bal);
+        h.excluded = excluded;
+        book.excluded_supply = if excluded {
+            st::add(e, book.excluded_supply, bal)
+        } else {
+            st::sub(e, book.excluded_supply, bal)
+        };
+        st::set_holder(e, &token, &account, &h);
+        st::set_book(e, &token, &book);
+        HolderExcluded { token, account, excluded }.publish(e);
+    }
+
+    /// Pays `amount` of the payout asset from `from` to everyone holding
+    /// `token` right now, pro rata. Anyone may fund a payout.
+    pub fn deposit(e: &Env, token: Address, from: Address, amount: i128, memo: String) -> u32 {
+        from.require_auth();
+        if amount <= 0 {
+            panic_with_error!(e, PayoutError::InvalidAmount);
+        }
+        let mut book = st::book(e, &token);
+        Self::require_hooked(e, &token);
+
+        let supply = RwaTokenClient::new(e, &token).total_supply();
+        let eligible = st::sub(e, supply, book.excluded_supply);
+        if eligible <= 0 {
+            panic_with_error!(e, PayoutError::NothingEligible);
+        }
+
+        TokenClient::new(e, &book.asset).transfer(&from, &e.current_contract_address(), &amount);
+
+        let mag = st::add(e, st::mul(e, amount, SCALE), book.carry_mag);
+        book.acc_mag = st::add(e, book.acc_mag, mag / eligible);
+        book.carry_mag = mag % eligible;
+        book.pool = st::add(e, book.pool, amount);
+        book.total_deposited = st::add(e, book.total_deposited, amount);
+        book.rounds += 1;
+        let n = book.rounds;
+        st::set_round(
+            e,
+            &token,
+            n,
+            &Round {
+                amount,
+                eligible_supply: eligible,
+                from: from.clone(),
+                memo: memo.clone(),
+                timestamp: e.ledger().timestamp(),
+            },
+        );
+        st::set_book(e, &token, &book);
+        PayoutDeposited { token, round: n, from, amount, eligible_supply: eligible, memo }.publish(e);
+        n
+    }
+
+    /// The holder collects what it has earned. Panics if the wallet is frozen
+    /// or no longer passes identity verification; nothing is lost, it can
+    /// claim once that is fixed.
+    pub fn claim(e: &Env, token: Address, holder: Address) -> i128 {
+        holder.require_auth();
+        let t = RwaTokenClient::new(e, &token);
+        if t.is_frozen(&holder) {
+            panic_with_error!(e, PayoutError::HolderFrozen);
+        }
+        IdentityVerifierClient::new(e, &t.identity_verifier()).verify_identity(&holder);
+        let paid = Self::pay(e, &token, &holder);
+        if paid == 0 {
+            panic_with_error!(e, PayoutError::NothingToClaim);
+        }
+        paid
+    }
+
+    /// The issuer pays a list of holders without waiting for them to claim.
+    /// Holders that are frozen, unverified or owed nothing are skipped.
+    /// Returns the total paid.
+    #[only_role(operator, "manager")]
+    pub fn push(e: &Env, token: Address, holders: Vec<Address>, operator: Address) -> i128 {
+        let t = RwaTokenClient::new(e, &token);
+        let verifier = IdentityVerifierClient::new(e, &t.identity_verifier());
+        let mut total = 0i128;
+        for h in holders.iter() {
+            if t.is_frozen(&h) || !matches!(verifier.try_verify_identity(&h), Ok(Ok(()))) {
+                continue;
+            }
+            total = st::add(e, total, Self::pay(e, &token, &h));
+        }
+        total
+    }
+
+    // ---- views ----
+
+    /// Payout asset units `account` can claim now.
+    pub fn claimable(e: &Env, token: Address, account: Address) -> i128 {
+        let Some(book) = st::try_book(e, &token) else { return 0 };
+        let h = st::holder(e, &token, &account);
+        let bal = RwaTokenClient::new(e, &token).balance(&account);
+        st::claimable_mag(e, &book, &h, bal) / SCALE
+    }
+
+    /// Whether `claim` would pay `account` right now (not frozen, verified).
+    pub fn can_claim(e: &Env, token: Address, account: Address) -> bool {
+        let t = RwaTokenClient::new(e, &token);
+        !t.is_frozen(&account)
+            && matches!(
+                IdentityVerifierClient::new(e, &t.identity_verifier()).try_verify_identity(&account),
+                Ok(Ok(()))
+            )
+    }
+
+    pub fn book(e: &Env, token: Address) -> Option<Book> {
+        st::try_book(e, &token)
+    }
+
+    pub fn round(e: &Env, token: Address, n: u32) -> Option<Round> {
+        st::round(e, &token, n)
+    }
+
+    pub fn holder(e: &Env, token: Address, account: Address) -> Holder {
+        st::holder(e, &token, &account)
+    }
+
+    /// True when this module is on all three hooks of `token`'s compliance
+    /// contract, which deposits require.
+    pub fn is_hooked(e: &Env, token: Address) -> bool {
+        let Some(compliance) = Self::bound_compliance(e, &token) else { return false };
+        let c = ComplianceViewClient::new(e, &compliance);
+        let me = e.current_contract_address();
+        c.is_module_registered(&ComplianceHook::Transferred, &me)
+            && c.is_module_registered(&ComplianceHook::Created, &me)
+            && c.is_module_registered(&ComplianceHook::Destroyed, &me)
+    }
+}
+
+impl PayoutsContract {
+    fn bound_compliance(e: &Env, token: &Address) -> Option<Address> {
+        let key = module_storage::ComplianceModuleStorageKey::Compliance(token.clone());
+        let bound: Option<Address> = e.storage().persistent().get(&key);
+        // The token must still route through the compliance contract this
+        // module is bound to, or balance changes would go unseen.
+        bound.filter(|c| RwaTokenClient::new(e, token).compliance() == *c)
+    }
+
+    fn require_hooked(e: &Env, token: &Address) {
+        if !Self::is_hooked(e, token.clone()) {
+            panic_with_error!(e, PayoutError::NotHooked);
+        }
+    }
+
+    fn pay(e: &Env, token: &Address, account: &Address) -> i128 {
+        let Some(mut book) = st::try_book(e, token) else { return 0 };
+        let mut h = st::holder(e, token, account);
+        let bal = RwaTokenClient::new(e, token).balance(account);
+        st::settle(e, &book, &mut h, bal, bal);
+        let amount = h.owed_mag / SCALE;
+        if amount == 0 {
+            st::set_holder(e, token, account, &h);
+            return 0;
+        }
+        h.owed_mag = st::sub(e, h.owed_mag, st::mul(e, amount, SCALE));
+        book.pool = st::sub(e, book.pool, amount);
+        book.total_paid = st::add(e, book.total_paid, amount);
+        st::set_holder(e, token, account, &h);
+        st::set_book(e, token, &book);
+        TokenClient::new(e, &book.asset).transfer(&e.current_contract_address(), account, &amount);
+        PayoutClaimed { token: token.clone(), holder: account.clone(), amount }.publish(e);
+        amount
+    }
+
+    /// One wallet's balance is about to change from `before` to `after`.
+    fn touch(e: &Env, token: &Address, book: &Book, account: &Address, before: i128, after: i128) -> Holder {
+        let mut h = st::holder(e, token, account);
+        st::settle(e, book, &mut h, before, after);
+        h
+    }
+}
+
+#[contractimpl(contracttrait)]
+impl AccessControl for PayoutsContract {}
+
+#[contractimpl(contracttrait)]
+impl ComplianceModule for PayoutsContract {
+    fn on_transfer(
+        e: &Env,
+        from: AccountSnapshot,
+        to: AccountSnapshot,
+        amount: i128,
+        kind: TransferKind,
+        token: Address,
+    ) {
+        module_storage::get_compliance_address(e, &token).require_auth();
+        let Some(mut book) = st::try_book(e, &token) else { return };
+
+        if from.address == to.address {
+            // A self-transfer leaves the balance where it was.
+            let h = Self::touch(e, &token, &book, &from.address, from.balance, from.balance);
+            st::set_holder(e, &token, &from.address, &h);
+            return;
+        }
+
+        let mut hf = Self::touch(e, &token, &book, &from.address, from.balance, st::sub(e, from.balance, amount));
+        let mut ht = Self::touch(e, &token, &book, &to.address, to.balance, st::add(e, to.balance, amount));
+
+        if kind == TransferKind::Recovery {
+            // Same investor, new wallet: unpaid payouts move with the tokens.
+            ht.owed_mag = st::add(e, ht.owed_mag, hf.owed_mag);
+            hf.owed_mag = 0;
+        }
+        if hf.excluded {
+            book.excluded_supply = st::sub(e, book.excluded_supply, amount);
+        }
+        if ht.excluded {
+            book.excluded_supply = st::add(e, book.excluded_supply, amount);
+        }
+        st::set_holder(e, &token, &from.address, &hf);
+        st::set_holder(e, &token, &to.address, &ht);
+        st::set_book(e, &token, &book);
+    }
+
+    fn on_created(e: &Env, to: AccountSnapshot, amount: i128, token: Address) {
+        module_storage::get_compliance_address(e, &token).require_auth();
+        let Some(mut book) = st::try_book(e, &token) else { return };
+        let h = Self::touch(e, &token, &book, &to.address, to.balance, st::add(e, to.balance, amount));
+        if h.excluded {
+            book.excluded_supply = st::add(e, book.excluded_supply, amount);
+            st::set_book(e, &token, &book);
+        }
+        st::set_holder(e, &token, &to.address, &h);
+    }
+
+    fn on_destroyed(e: &Env, from: AccountSnapshot, amount: i128, token: Address) {
+        module_storage::get_compliance_address(e, &token).require_auth();
+        let Some(mut book) = st::try_book(e, &token) else { return };
+        let h = Self::touch(e, &token, &book, &from.address, from.balance, st::sub(e, from.balance, amount));
+        if h.excluded {
+            book.excluded_supply = st::sub(e, book.excluded_supply, amount);
+            st::set_book(e, &token, &book);
+        }
+        st::set_holder(e, &token, &from.address, &h);
+    }
+
+    fn name(e: &Env) -> String {
+        String::from_str(e, "SolidaraPayoutsModule")
+    }
+
+    #[only_admin]
+    fn set_compliance_address(e: &Env, token: Address, compliance: Address, _operator: Address) {
+        module_storage::set_compliance_address(e, &token, &compliance);
+    }
+}
