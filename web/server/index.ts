@@ -9,7 +9,7 @@
 // Everything else is served from ./dist (the built web app).
 
 import { createHash } from "node:crypto";
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
@@ -68,17 +68,39 @@ async function offering() {
   return { name, symbol, totalSupply: supply, book, rounds: rounds.map((r, i) => ({ n: i + 1, ...r })) };
 }
 
+/** Whether the token's identity verifier accepts `account` (independent of freezes). */
+async function isVerified(account: string): Promise<boolean> {
+  const NO = Symbol("no");
+  return (await chain.tryRead<unknown>(dep.identityVerifier, "verify_identity", NO, addr(account))) !== NO;
+}
+
 async function position(account: string) {
   const a = addr(account);
-  const [units, claimable, canClaim, frozen, cash, holder] = await Promise.all([
+  const [units, claimable, canClaim, frozen, cash, holder, verified] = await Promise.all([
     chain.read<bigint>(TOKEN, "balance", a),
     chain.read<bigint>(PAYOUTS, "claimable", addr(TOKEN), a),
     chain.read<boolean>(PAYOUTS, "can_claim", addr(TOKEN), a),
     chain.read<boolean>(TOKEN, "is_frozen", a),
     chain.tryRead<bigint>(TUSDC, "balance", 0n, a),
     chain.read<Record<string, unknown>>(PAYOUTS, "holder", addr(TOKEN), a),
+    isVerified(account),
   ]);
-  return { account, units, claimable, canClaim, frozen, cash, excluded: Boolean(holder?.excluded) };
+  return { account, units, claimable, canClaim, frozen, verified, cash, excluded: Boolean(holder?.excluded) };
+}
+
+// ---- holders the issuer console lists: the scenario's accounts plus every onboarded passkey wallet ----
+const HOLDERS_FILE = resolve(import.meta.dirname, "../.data/holders.json");
+const holders: { account: string; label: string }[] = [
+  { account: dep.accounts.alice, label: "alice (CLI demo)" },
+  { account: dep.accounts.bob, label: "bob (CLI demo)" },
+  { account: dep.accounts.treasury, label: "treasury" },
+  ...(existsSync(HOLDERS_FILE) ? JSON.parse(readFileSync(HOLDERS_FILE, "utf8")) : []),
+];
+function rememberHolder(account: string) {
+  if (holders.some((h) => h.account === account)) return;
+  holders.push({ account, label: "passkey wallet" });
+  mkdirSync(resolve(HOLDERS_FILE, ".."), { recursive: true });
+  writeFileSync(HOLDERS_FILE, JSON.stringify(holders.filter((h) => h.label === "passkey wallet"), null, 2));
 }
 
 // ---- onboarding (demo stand-in for KYC) ----
@@ -95,7 +117,7 @@ async function isOurSmartAccount(account: string): Promise<boolean> {
 
 async function onboard(account: string) {
   const units = await chain.read<bigint>(TOKEN, "balance", addr(account));
-  const verified = await chain.read<boolean>(PAYOUTS, "can_claim", addr(TOKEN), addr(account));
+  const verified = await isVerified(account);
   const steps: { step: string; hash: string }[] = [];
   if (!verified) {
     // The platform keeps the investor's on-chain identity, like an ERC-3643 agent.
@@ -116,6 +138,7 @@ async function onboard(account: string) {
     const r = await chain.invoke(TOKEN, "mint", addr(account), i128(100n * D), addr(ADMIN.publicKey()));
     steps.push({ step: "mint-100-HSD", hash: r.hash });
   }
+  rememberHolder(account);
   return { account, steps };
 }
 
@@ -152,6 +175,9 @@ const routes: Record<string, (req: IncomingMessage, url: URL) => Promise<[number
     if (account && !isAccount(account)) return [400, { error: "bad account" }];
     return [200, { offering: off, position: account ? await position(account) : null }];
   },
+  "GET /api/holders": async () => [200, {
+    holders: await Promise.all(holders.slice(-20).map(async (h) => ({ ...h, ...(await position(h.account)) }))),
+  }],
   "POST /api/send": async (req) => {
     const r = await relay(chain, { contracts: [PAYOUTS, TOKEN], accountWasmHashes: [ACCOUNT_WASM_HASH] }, await readBody(req));
     return [r.success ? 200 : r.status, r];
