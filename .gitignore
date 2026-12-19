@@ -3,7 +3,7 @@ target/
 node_modules/
 .env
 .env.local
-dist/
+web/dist/
 .data/
-dist/
-e2e/out/
+web/dist/
+web/e2e/out/
