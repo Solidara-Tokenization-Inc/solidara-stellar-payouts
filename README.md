@@ -6,6 +6,8 @@ An issuer deposits USDC once. Everyone who holds the property token at that mome
 
 Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail) (December 2026) on top of [Solidara](https://solidara.live), our tokenization platform. Runs on **Stellar testnet**.
 
+**Live demo: https://payouts.solidara.live** (Stellar testnet). Open it, make a passkey, and you are an investor in the example offering within about 30 seconds. The issuer console (`/issuer`) needs a demo code, which is in our DoraHacks submission; with it you can pay a rent round and watch it arrive on the statement.
+
 ![Investor statement: rent due, claim with Face ID](docs/screenshots/3-due.png)
 
 ## Who it is for

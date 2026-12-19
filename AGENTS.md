@@ -3,6 +3,7 @@
 Instructions for an agent (or a judge) running this project.
 
 - Network: Stellar **testnet** only. Keys are created by the scripts (`stellar keys`, Friendbot-funded). Never use mainnet keys here.
+- Live demo (testnet): https://payouts.solidara.live (issuer code is in the DoraHacks submission).
 - One command: `./scripts/demo.sh`, then open http://localhost:8799 (investor) and the issuer link the server prints (http://localhost:8799/issuer#code=…).
 - Contract tests: `cargo test -p solidara-payouts` (23 tests).
 - Server tests: `cd web && npm run test:server` (relayer refusal rules, signature-expiry check, claim signer).
