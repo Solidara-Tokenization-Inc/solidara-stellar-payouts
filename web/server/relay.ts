@@ -77,7 +77,17 @@ export async function relay(fee: Chain, policy: RelayPolicy, body: unknown): Pro
   } catch {
     return { success: false, status: 400, error: "malformed func or auth" };
   }
-  const why = refuseReason(func, auth, policy);
+  let why = refuseReason(func, auth, policy);
+  if (!why && auth.length) {
+    // A signature that expires before the transaction can land would pass
+    // simulation, then fail on-chain at the sponsor's expense, over and over.
+    const latest = (await fee.server.getLatestLedger()).sequence;
+    for (const a of auth) {
+      const c = a.toXdrObject().credentials as { address?: { signatureExpirationLedger: number }; addressV2?: { signatureExpirationLedger: number } };
+      const exp = (c.address ?? c.addressV2)?.signatureExpirationLedger ?? 0;
+      if (exp < latest + 10) { why = "signature expires too soon; sign again"; break; }
+    }
+  }
   if (why) {
     if (process.env.RELAY_DEBUG) console.log("refused:", why, JSON.stringify(auth.map((a) => a.toXdrObject()), (_k, v) => typeof v === "bigint" ? v.toString() : v instanceof Uint8Array ? Buffer.from(v).toString("hex") : v).slice(0, 3000));
     return { success: false, status: 403, error: why };

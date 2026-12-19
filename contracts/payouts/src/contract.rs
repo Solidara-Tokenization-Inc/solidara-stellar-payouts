@@ -175,6 +175,9 @@ impl PayoutsContract {
         let mag = st::add(e, st::mul(e, amount, SCALE), book.carry_mag);
         book.acc_mag = st::add(e, book.acc_mag, mag / eligible);
         book.carry_mag = mag % eligible;
+        // Refuse a deposit that would let a later balance change overflow: no
+        // wallet can ever hold more than the total supply.
+        st::mul(e, t.total_supply(), book.acc_mag);
         book.pool = st::add(e, book.pool, amount);
         book.total_deposited = st::add(e, book.total_deposited, amount);
         book.rounds += 1;
@@ -307,7 +310,10 @@ impl PayoutsContract {
         // Never pay out more than this token's own pool, even if its books
         // were somehow wrong: other tokens' funds sit in the same contract.
         if amount > book.pool {
-            panic_with_error!(e, PayoutError::PoolShortfall);
+            if strict {
+                panic_with_error!(e, PayoutError::PoolShortfall);
+            }
+            return 0;
         }
         let asset = TokenClient::new(e, &book.asset);
         let me = e.current_contract_address();

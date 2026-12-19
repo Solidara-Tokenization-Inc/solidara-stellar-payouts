@@ -36,11 +36,11 @@ investor (passkey smart account) ──claim──▶ PayoutsContract ──chec
 - **Lost wallets.** A wallet recovered through the token's `recover_balance` (a `Recovery` transfer) takes its unpaid payouts with it, as long as the lost wallet still holds units (the token skips the hooks when it holds none). A `Forced` transfer (seizure) leaves what was earned with the old holder.
 - **Safety rails.**
   - Deposits, claims and pushes all stop unless the module is on all three hooks and the token still routes through the compliance contract the module is bound to (otherwise balance changes could go unseen).
-  - Only a manager (the issuer) can deposit, and only when at least one whole unit of the token is eligible, so nobody can inflate the accumulator over a dust supply.
+  - Only a manager (the issuer) can deposit, and only when at least one whole unit of the token is eligible, so an outsider cannot inflate the accumulator over a dust supply, and a deposit that would let a later balance change overflow is refused.
   - Every payout is checked against that token's own pool, so one token's holders can never be paid from another token's funds.
   - Excluded wallets carry no debt, so a large treasury never enters the multiplication.
   - The payout asset is locked after the first deposit, all arithmetic is checked (an overflow reverts rather than miscounts), and rounding remainders carry to the next deposit.
-- **Passkeys.** Investors' wallets are OpenZeppelin smart accounts made with [Smart Account Kit](https://github.com/stellar/smart-account-kit) and authorized by a WebAuthn passkey (secp256r1, verified on-chain). `claim` only needs `holder.require_auth()`, so the passkey signs it. A small relayer in the demo server pays the network fee from its own account, which holds no roles and no tokens. It sponsors exactly two things: `claim` on the payouts contract, and deploying a smart account from the accepted account build. It refuses any source-account authorization (which its own signature would satisfy), refuses a call that carries no wallet signature, refuses if simulation adds or changes authorizations, and caps the fee ([`web/server/relay.ts`](web/server/relay.ts), tested in [`relay.test.ts`](web/server/relay.test.ts)).
+- **Passkeys.** Investors' wallets are OpenZeppelin smart accounts made with [Smart Account Kit](https://github.com/stellar/smart-account-kit) and authorized by a WebAuthn passkey (secp256r1, verified on-chain). `claim` only needs `holder.require_auth()`, so the passkey signs it. A small relayer in the demo server pays the network fee from its own account, which holds no roles and no tokens. It sponsors exactly two things: `claim` on the payouts contract, and deploying a smart account from the accepted account build. It refuses any source-account authorization (which its own signature would satisfy), refuses a call that carries no wallet authorization (the wallet's signature itself is verified by the network during simulation), refuses signatures about to expire, refuses if simulation adds or changes authorizations, and caps the fee ([`web/server/relay.ts`](web/server/relay.ts), tested in [`relay.test.ts`](web/server/relay.test.ts)).
 
 Code: [`contracts/payouts/src/contract.rs`](contracts/payouts/src/contract.rs) (module), [`storage.rs`](contracts/payouts/src/storage.rs) (the ledger math), [`test.rs`](contracts/payouts/src/test.rs).
 
@@ -59,7 +59,7 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 
 - **KYC is a stand-in.** "Create a passkey" triggers `/api/onboard`, which deploys an identity, signs KYC and AML claims with a demo claim key, registers the wallet and mints 100 units. In production, Solidara issues those claims after a real identity check; the on-chain checks are the same.
 - **TUSDC is a test dollar** issued by the deploy script, so anyone can run the demo without a faucet. The module works with any Stellar Asset Contract (USDC, EURC, PYUSD and so on).
-- **The issuer console signs with the demo issuer key on the server**, and only answers requests from the same machine (or ones carrying `ISSUER_DEMO_CODE`, if you set one). In production the issuer signs with their own wallet.
+- **The issuer console signs with the demo issuer key on the server**, and only answers a browser on the same machine talking to it directly (or requests carrying `ISSUER_DEMO_CODE`, if you set one). The server listens on 127.0.0.1 unless you set `HOST`. In production the issuer signs with their own wallet.
 - **Identities are held by the platform** (owner = the issuer account), as an ERC-3643 agent would.
 - The contracts are **not audited**.
 
@@ -67,8 +67,8 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 
 | | |
 |---|---|
-| Payouts module | [`CDDTF7OWZOMVBKVPXCO3BVMEUQNCOF5S54W3O4QY4DVXMYNY6HZ7MQYH`](https://stellar.expert/explorer/testnet/contract/CDDTF7OWZOMVBKVPXCO3BVMEUQNCOF5S54W3O4QY4DVXMYNY6HZ7MQYH) |
-| Token: Harbor Street Duplex (HSD) | [`CAUVUN76RYE2YPNXOUZVS5HSIWAM7B7C6546KVBFRV3F7I6JDXBFBHUP`](https://stellar.expert/explorer/testnet/contract/CAUVUN76RYE2YPNXOUZVS5HSIWAM7B7C6546KVBFRV3F7I6JDXBFBHUP) |
+| Payouts module | [`CDTTMOPXZHPR2CSQSEVMYZGPLM5B5J6SDCFL6C4QHM5JBID3U5ONLB4C`](https://stellar.expert/explorer/testnet/contract/CDTTMOPXZHPR2CSQSEVMYZGPLM5B5J6SDCFL6C4QHM5JBID3U5ONLB4C) |
+| Token: Harbor Street Duplex (HSD) | [`CDBRNSS4EJIE2XK2SDM5JBIC5HQLMKDU7C77N23RSPAYMH3E7DNLI6ZP`](https://stellar.expert/explorer/testnet/contract/CDBRNSS4EJIE2XK2SDM5JBIC5HQLMKDU7C77N23RSPAYMH3E7DNLI6ZP) |
 | Payout asset: TUSDC | [`CAELOTS4DH7C2VWCV42W2YD3GWOJA6HMOQ7THE25JA5TCAKVSZCQT6TR`](https://stellar.expert/explorer/testnet/contract/CAELOTS4DH7C2VWCV42W2YD3GWOJA6HMOQ7THE25JA5TCAKVSZCQT6TR) |
 | Every other contract and account | [`deployments/testnet.json`](deployments/testnet.json) |
 
@@ -76,11 +76,11 @@ Transactions from the scripted scenario (all in `deployments/testnet.json`):
 
 | Step | Transaction |
 |---|---|
-| December rent, 1,000 TUSDC, treasury excluded | [`135c681f42e6b7422cbe6d66138241d053dfafa4cdacc3bee3a3c29c705834cb`](https://stellar.expert/explorer/testnet/tx/135c681f42e6b7422cbe6d66138241d053dfafa4cdacc3bee3a3c29c705834cb) |
-| Alice claims 750 TUSDC | [`e4f6c06bc82f1efe83016183335561890de26938d75bc8694660e4d62b1ce00e`](https://stellar.expert/explorer/testnet/tx/e4f6c06bc82f1efe83016183335561890de26938d75bc8694660e4d62b1ce00e) |
-| Bob frozen (his claim is rejected, the push skips him) | [`10ee85e6d2fba3b6a2186c6b6c5ae15b430fad816662b8fd20478c40ab6fd8e5`](https://stellar.expert/explorer/testnet/tx/10ee85e6d2fba3b6a2186c6b6c5ae15b430fad816662b8fd20478c40ab6fd8e5) |
-| Bob unfrozen, issuer pushes his 250 TUSDC | [`237f46eb856bd120324cf9229cce5861b61ac5a2f87c84d32e721da10ef2c616`](https://stellar.expert/explorer/testnet/tx/237f46eb856bd120324cf9229cce5861b61ac5a2f87c84d32e721da10ef2c616) |
-| A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`788f37d54b11af96e55cb07aa5e6d5ab24344d7bf41e762eddac3e6034e9b070`](https://stellar.expert/explorer/testnet/tx/788f37d54b11af96e55cb07aa5e6d5ab24344d7bf41e762eddac3e6034e9b070) |
+| December rent, 1,000 TUSDC, treasury excluded | [`4963cf6937b3eccf83af3d8c685ce1592ec10dfda940338bbc50a0e8b1f99602`](https://stellar.expert/explorer/testnet/tx/4963cf6937b3eccf83af3d8c685ce1592ec10dfda940338bbc50a0e8b1f99602) |
+| Alice claims 750 TUSDC | [`3c96254d39c01ded0823273935625a8d6f249460d2047aa57e600826d044940d`](https://stellar.expert/explorer/testnet/tx/3c96254d39c01ded0823273935625a8d6f249460d2047aa57e600826d044940d) |
+| Bob frozen (his claim is rejected, the push skips him) | [`98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd`](https://stellar.expert/explorer/testnet/tx/98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd) |
+| Bob unfrozen, issuer pushes his 250 TUSDC | [`50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c`](https://stellar.expert/explorer/testnet/tx/50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c) |
+| A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`0873758ddeec2e58a164d9419f9143d2b8840aca1024ffe839786474d80fa7f7`](https://stellar.expert/explorer/testnet/tx/0873758ddeec2e58a164d9419f9143d2b8840aca1024ffe839786474d80fa7f7) |
 
 ## How to run
 
@@ -119,8 +119,9 @@ npm run e2e                                  # in another terminal: full passkey
 | `SP_FEE_SECRET` | The relayer's own testnet fee account (`sp-fee`, created by the script). It holds no roles and no tokens. |
 | `SP_CLAIM_KEY_HEX` | The demo claim-signing key the deploy script made (`~/.solidara-payouts-claim.key`). |
 | `PORT` | Optional, default `8799`. |
-| `ISSUER_DEMO_CODE` | Optional. Lets the issuer console be used from another machine with this code. Without it, the console only answers on this machine. |
-| `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE` | Optional, default to public testnet. |
+| `ISSUER_DEMO_CODE` | Optional, at least 22 characters (`openssl rand -base64 24`). Lets the issuer console be used from another machine with this code. Without it, the console only answers on this machine. |
+| `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE` | Optional, default to public testnet. The RPC URL is also given to the browser, so use a public endpoint, not one with an API key in it. |
+| `HOST` | Optional, default `127.0.0.1`. Set it (for example to `0.0.0.0`) only behind a reverse proxy. |
 | `RELAYER_FORWARD_URL` | Optional. Forward sponsored calls to another relayer, such as SDF's testnet proxy, after the same allow-list checks. |
 | `ACCOUNT_WASM_HASH`, `WEBAUTHN_VERIFIER_ADDRESS` | Optional. Smart Account Kit testnet defaults (stellar-accounts v0.8.0). |
 
@@ -131,7 +132,7 @@ npm run e2e                                  # in another terminal: full passkey
 - There is no time-weighting: a unit bought just before a deposit earns a full share of it, like a dividend record date at the moment of payment.
 - Amounts are 128-bit fixed point. A deposit over a very small eligible supply followed by very large balances can overflow; that reverts the transaction instead of miscounting, and the one-whole-unit minimum keeps it far from real use.
 - Holders who earned before an exclusion keep it, and exclusion is not retroactive. Both are deliberate.
-- The demo server is a demo: per-IP rate limits, a queue cap, each wallet onboarded once, but no production hardening beyond that. Its issuer key and fee key are testnet keys.
+- The demo server is a demo. It has per-address and server-wide hourly limits, a queue cap, and onboards each wallet once, but someone with many fresh wallets can still collect demo units, and a determined flood can keep it busy. Its issuer key and fee key are testnet keys.
 - The deploy script passes the demo claim key to the vendored claim signer on the command line, so it is visible to other users of the same machine while it runs. It is a testnet demo key.
 
 ## License

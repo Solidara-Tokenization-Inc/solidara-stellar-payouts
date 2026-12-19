@@ -8,7 +8,7 @@
 //   POST /api/issuer/push         demo issuer console: pay holders without waiting for claims
 // Everything else is served from ./dist (the built web app).
 
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -35,6 +35,9 @@ const ADMIN = Keypair.fromSecret(env("SP_ADMIN_SECRET"));
 const FEE = Keypair.fromSecret(env("SP_FEE_SECRET"));
 // Optional: lets the issuer console be used from another machine (send it as X-Demo-Code).
 const ISSUER_DEMO_CODE = process.env.ISSUER_DEMO_CODE ?? "";
+if (ISSUER_DEMO_CODE && ISSUER_DEMO_CODE.length < 22) throw new Error("ISSUER_DEMO_CODE must be at least 22 characters (about 128 bits), e.g. openssl rand -base64 24");
+// Listen on this machine only unless HOST is set (for example behind a reverse proxy).
+const HOST = process.env.HOST ?? "127.0.0.1";
 const CLAIM_SEED = env("SP_CLAIM_KEY_HEX");
 const PORT = Number(env("PORT", "8799"));
 
@@ -198,7 +201,7 @@ const routes: Record<string, (req: IncomingMessage, url: URL) => Promise<[number
       accountWasmHashes: [ACCOUNT_WASM_HASH],
       maxFeeStroops: 20_000_000, // 2 XLM
     }, await readBody(req));
-    return [r.success ? 200 : r.status, r];
+    return [r.success ? 200 : r.status, r.success ? r : { ...r, error: publicError(new Error(r.error)) }];
   },
   "POST /api/onboard": async (req) => {
     const { account } = await readBody(req);
@@ -252,21 +255,39 @@ function serveStatic(url: URL, res: ServerResponse) {
 export { onboard, offering, position, routes };
 
 // ---- abuse limits (a demo can be reachable from the internet) ----
-const clientIp = (req: IncomingMessage) =>
-  String(req.headers["cf-connecting-ip"] ?? String(req.headers["x-forwarded-for"] ?? "").split(",")[0]).trim() ||
-  req.socket.remoteAddress || "?";
+const LOOPBACK = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+const fromLoopback = (req: IncomingMessage) => LOOPBACK.includes(req.socket.remoteAddress ?? "");
+/** The client's address. Forwarding headers are only believed from a proxy on this machine, right-most entry first. */
+const clientIp = (req: IncomingMessage) => {
+  if (fromLoopback(req)) {
+    const xff = String(req.headers["x-forwarded-for"] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    const fwd = String(req.headers["cf-connecting-ip"] ?? "") || xff[xff.length - 1];
+    if (fwd) return fwd;
+  }
+  return req.socket.remoteAddress || "?";
+};
+/** A browser or tool on this machine talking to this server directly (no proxy, local Host). */
 const isLocal = (req: IncomingMessage) =>
-  !req.headers["cf-connecting-ip"] && !req.headers["x-forwarded-for"] &&
-  ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+  fromLoopback(req) && !req.headers["cf-connecting-ip"] && !req.headers["x-forwarded-for"] && !req.headers["forwarded"] &&
+  /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(String(req.headers.host ?? ""));
+/** Origin must be absent or this same local origin (blocks other sites' pages posting to localhost). */
+const sameOrigin = (req: IncomingMessage) => {
+  const o = req.headers.origin;
+  return !o || new RegExp(`^https?://${String(req.headers.host ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`).test(o);
+};
 const hits = new Map<string, number[]>();
 function limited(bucket: string, ip: string, max: number, windowMs: number): boolean {
   const key = `${bucket}:${ip}`, now = Date.now();
   const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
   recent.push(now);
+  hits.delete(key);
   hits.set(key, recent);
-  if (hits.size > 10_000) hits.clear();
+  // Evict the oldest keys instead of resetting every limit at once.
+  while (hits.size > 10_000) hits.delete(hits.keys().next().value as string);
   return recent.length > max;
 }
+/** Server-wide hourly caps, whatever addresses requests come from. */
+const GLOBAL: Record<string, number> = { send: 600, onboard: 60, issuer: 300, "bad-code": 50 };
 const LIMITS: Record<string, [string, number, number]> = {
   "POST /api/send": ["send", 30, 10 * 60_000],
   "POST /api/onboard": ["onboard", 4, 60 * 60_000],
@@ -283,11 +304,27 @@ export const server = createServer(async (req, res) => {
     const name = `${req.method} ${url.pathname}`;
     const route = routes[name];
     if (!route) return url.pathname.startsWith("/api/") ? json(res, 404, { error: "no such route" }) : serveStatic(url, res);
-    if (url.pathname.startsWith("/api/issuer/") && !isLocal(req) && !(ISSUER_DEMO_CODE && req.headers["x-demo-code"] === ISSUER_DEMO_CODE)) {
-      return json(res, 401, { error: "The issuer console works on this machine only, or with the demo code." });
+    if (req.method === "POST") {
+      // JSON only (a cross-site form or no-cors fetch cannot send it), from this origin.
+      if (!String(req.headers["content-type"] ?? "").startsWith("application/json") || !sameOrigin(req)) {
+        return json(res, 415, { success: false, error: "send JSON from this site" });
+      }
+    }
+    if (url.pathname.startsWith("/api/issuer/") && !isLocal(req)) {
+      const code = String(req.headers["x-demo-code"] ?? "");
+      const ok = ISSUER_DEMO_CODE !== "" && code.length === ISSUER_DEMO_CODE.length &&
+        timingSafeEqual(Buffer.from(code), Buffer.from(ISSUER_DEMO_CODE));
+      if (!ok) {
+        if (limited("bad-code", clientIp(req), 10, 60 * 60_000) || limited("bad-code", "*", GLOBAL["bad-code"], 60 * 60_000)) {
+          return json(res, 429, { error: "Too many wrong codes. Try again later." });
+        }
+        return json(res, 401, { error: "The issuer console works on this machine only, or with the demo code." });
+      }
     }
     const lim = LIMITS[name];
-    if (lim && limited(lim[0], clientIp(req), lim[1], lim[2])) return json(res, 429, { success: false, error: "Too many requests. Try again in a few minutes." });
+    if (lim && (limited(lim[0], clientIp(req), lim[1], lim[2]) || limited(lim[0], "*", GLOBAL[lim[0]] ?? 1000, 60 * 60_000))) {
+      return json(res, 429, { success: false, error: "Too many requests. Try again in a few minutes." });
+    }
     if (req.method === "POST" && (chain.pending > 25 || feeChain.pending > 25)) return json(res, 503, { success: false, error: "Busy. Try again in a minute." });
     const [status, body] = await route(req, url);
     json(res, status, body);
@@ -296,4 +333,4 @@ export const server = createServer(async (req, res) => {
     if (!res.headersSent) json(res, 422, { success: false, error: publicError(e) });
   }
 });
-if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) server.listen(PORT, () => console.log(`Solidara Payouts demo on http://localhost:${PORT} (testnet, payouts ${PAYOUTS})`));
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) server.listen(PORT, HOST, () => console.log(`Solidara Payouts demo on http://localhost:${PORT} (testnet, payouts ${PAYOUTS}, listening on ${HOST})`));
