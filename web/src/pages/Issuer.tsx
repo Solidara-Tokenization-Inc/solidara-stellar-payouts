@@ -19,7 +19,12 @@ export function Issuer({ cfg }: { cfg: Config }) {
     setOffering(s.offering);
     setHolders(h.holders);
   }, []);
-  useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
+  useEffect(() => {
+    // The server prints /issuer#code=…; keep the code for this tab and drop it from the address bar.
+    const m = location.hash.match(/code=([A-Za-z0-9_-]+)/);
+    if (m) { demoCode.set(m[1]); history.replaceState(null, "", location.pathname); }
+    load().catch((e) => setError(e.message));
+  }, [load]);
 
   const run = async (key: string, what: string, fn: () => Promise<{ hash: string }>) => {
     setBusy(key);

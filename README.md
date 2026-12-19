@@ -59,7 +59,7 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 
 - **KYC is a stand-in.** "Create a passkey" triggers `/api/onboard`, which deploys an identity, signs KYC and AML claims with a demo claim key, registers the wallet and mints 100 units. In production, Solidara issues those claims after a real identity check; the on-chain checks are the same.
 - **TUSDC is a test dollar** issued by the deploy script, so anyone can run the demo without a faucet. The module works with any Stellar Asset Contract (USDC, EURC, PYUSD and so on).
-- **The issuer console signs with the demo issuer key on the server**, and only answers a browser on the same machine talking to it directly when `ISSUER_LOCAL=1` (which `scripts/write-web-env.sh` sets for a local demo), or requests carrying `ISSUER_DEMO_CODE`, if you set one. The server listens on 127.0.0.1 unless you set `HOST`. Behind a reverse proxy, remove `ISSUER_LOCAL` and use the code. In production the issuer signs with their own wallet.
+- **The issuer console signs with the demo issuer key on the server**, and every issuer request needs the demo code (`ISSUER_DEMO_CODE`, made by `scripts/write-web-env.sh`). The server prints a link with it, `http://localhost:8799/issuer#code=…`. It listens on 127.0.0.1 unless you set `HOST`. In production the issuer signs with their own wallet.
 - **Identities are held by the platform** (owner = the issuer account), as an ERC-3643 agent would.
 - The contracts are **not audited**.
 
@@ -80,7 +80,7 @@ Transactions from the scripted scenario (all in `deployments/testnet.json`):
 | Alice claims 750 TUSDC | [`3c96254d39c01ded0823273935625a8d6f249460d2047aa57e600826d044940d`](https://stellar.expert/explorer/testnet/tx/3c96254d39c01ded0823273935625a8d6f249460d2047aa57e600826d044940d) |
 | Bob frozen (his claim is rejected, the push skips him) | [`98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd`](https://stellar.expert/explorer/testnet/tx/98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd) |
 | Bob unfrozen, issuer pushes his 250 TUSDC | [`50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c`](https://stellar.expert/explorer/testnet/tx/50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c) |
-| A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`eab344267059fb6261b6a5a9b56462d2ad134e97a7453bbcf7daa90c740e4a8c`](https://stellar.expert/explorer/testnet/tx/eab344267059fb6261b6a5a9b56462d2ad134e97a7453bbcf7daa90c740e4a8c) |
+| A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`a75cd96824459d32a66af699de62e0dd535b22202799f0e8715be930411ba718`](https://stellar.expert/explorer/testnet/tx/a75cd96824459d32a66af699de62e0dd535b22202799f0e8715be930411ba718) |
 
 ## How to run
 
@@ -92,7 +92,7 @@ Transactions from the scripted scenario (all in `deployments/testnet.json`):
 ./scripts/demo.sh
 ```
 
-It builds the contracts, deploys a complete fresh stack to testnet with your own `sp-*` keys on the first run (about 5 minutes; it prints each check as it passes), writes `web/.env`, installs and builds the web app, and starts it at **http://localhost:8799**. Passkeys need a secure context, and `localhost` counts. Open `/` for the investor statement and `/issuer` for the issuer console. Pay a round from the issuer console, then claim it on the statement.
+It builds the contracts, deploys a complete fresh stack to testnet with your own `sp-*` keys on the first run (about 5 minutes; it prints each check as it passes), writes `web/.env`, installs and builds the web app, and starts it at **http://localhost:8799**. Passkeys need a secure context, and `localhost` counts. Open `/` for the investor statement, and the issuer link the server prints (`/issuer#code=…`) for the issuer console. Pay a round from the issuer console, then claim it on the statement.
 
 **Step by step:**
 
@@ -119,10 +119,9 @@ npm run e2e                                  # in another terminal: full passkey
 | `SP_FEE_SECRET` | The relayer's own testnet fee account (`sp-fee`, created by the script). It holds no roles and no tokens. |
 | `SP_CLAIM_KEY_HEX` | The demo claim-signing key the deploy script made (`~/.solidara-payouts-claim.key`). |
 | `PORT` | Optional, default `8799`. |
-| `ISSUER_DEMO_CODE` | Optional, at least 22 characters (`openssl rand -base64 24`). Lets the issuer console be used from another machine with this code. Without it, the console only answers on this machine. |
+| `ISSUER_DEMO_CODE` | The issuer console's code, at least 22 characters. `scripts/write-web-env.sh` makes one and keeps it across runs; without it, the server makes a random one per run. |
 | `STELLAR_RPC_URL`, `STELLAR_NETWORK_PASSPHRASE` | Optional, default to public testnet. The RPC URL is also given to the browser, so use a public endpoint, not one with an API key in it. |
-| `HOST` | Optional, default `127.0.0.1`. Set it (for example to `0.0.0.0`) only behind a reverse proxy. |
-| `ISSUER_LOCAL` | `1` lets a browser on this machine use the issuer console without a code (local demo). Remove it whenever a reverse proxy fronts the server. |
+| `HOST` | Optional, default `127.0.0.1`. Set it (for example to `0.0.0.0`) only behind a reverse proxy, and have the proxy pass the original Host (`proxy_set_header Host $host` in nginx) so same-site POSTs pass the Origin check. |
 | `RELAYER_FORWARD_URL` | Optional. Forward sponsored calls to another relayer, such as SDF's testnet proxy, after the same allow-list checks. |
 | `ACCOUNT_WASM_HASH`, `WEBAUTHN_VERIFIER_ADDRESS` | Optional. Smart Account Kit testnet defaults (stellar-accounts v0.8.0). |
 

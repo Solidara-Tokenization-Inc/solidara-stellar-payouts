@@ -8,7 +8,7 @@
 //   POST /api/issuer/push         demo issuer console: pay holders without waiting for claims
 // Everything else is served from ./dist (the built web app).
 
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -33,14 +33,13 @@ const PASSPHRASE = env("STELLAR_NETWORK_PASSPHRASE", "Test SDF Network ; Septemb
 const ADMIN = Keypair.fromSecret(env("SP_ADMIN_SECRET"));
 // The relayer pays fees from its own account, which holds no roles and no tokens.
 const FEE = Keypair.fromSecret(env("SP_FEE_SECRET"));
-// Optional: lets the issuer console be used from another machine (send it as X-Demo-Code).
-const ISSUER_DEMO_CODE = process.env.ISSUER_DEMO_CODE ?? "";
-if (ISSUER_DEMO_CODE && ISSUER_DEMO_CODE.length < 22) throw new Error("ISSUER_DEMO_CODE must be at least 22 characters (about 128 bits), e.g. openssl rand -base64 24");
+// The issuer console always needs this code (X-Demo-Code). scripts/write-web-env.sh
+// generates one; without it the server makes a random one for this run.
+const ISSUER_DEMO_CODE = process.env.ISSUER_DEMO_CODE || randomBytes(18).toString("base64url");
+if (ISSUER_DEMO_CODE.length < 22) throw new Error("ISSUER_DEMO_CODE must be at least 22 characters (about 128 bits), e.g. openssl rand -base64 24");
 // Listen on this machine only unless HOST is set (for example behind a reverse proxy).
 const HOST = process.env.HOST ?? "127.0.0.1";
-// Opt-in: let a browser on this machine use the issuer console without the code.
-// Leave it off whenever a reverse proxy fronts this server.
-const ISSUER_LOCAL = process.env.ISSUER_LOCAL === "1";
+
 const CLAIM_SEED = env("SP_CLAIM_KEY_HEX");
 const PORT = Number(env("PORT", "8799"));
 
@@ -280,14 +279,6 @@ function ipv6Prefix64(ip: string): string {
   const groups = ip.includes("::") ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
   return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
 }
-const PROXY_HEADERS = ["cf-connecting-ip", "x-forwarded-for", "forwarded", "x-real-ip", "via", "x-forwarded-host", "x-forwarded-proto"];
-/** A browser on this machine talking to this server directly: ISSUER_LOCAL=1, bound to
- * loopback, a loopback socket, a local Host, no proxy headers, and a matching Origin
- * (a browser sends one; curl through a proxy or a Host-rewriting proxy does not match). */
-const isLocal = (req: IncomingMessage) =>
-  ISSUER_LOCAL && LOOPBACK.includes(HOST) && fromLoopback(req) && PROXY_HEADERS.every((h) => !req.headers[h]) &&
-  /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(String(req.headers.host ?? "")) &&
-  !!req.headers.origin && sameOrigin(req);
 /** Origin must be absent or this same local origin (blocks other sites' pages posting to localhost). */
 const sameOrigin = (req: IncomingMessage) => {
   const o = req.headers.origin;
@@ -336,15 +327,16 @@ export const server = createServer(async (req, res) => {
         return json(res, 415, { success: false, error: "send JSON from this site" });
       }
     }
-    if (url.pathname.startsWith("/api/issuer/") && !isLocal(req)) {
+    if (url.pathname.startsWith("/api/issuer/")) {
+      // Always the code: no header (Host, Origin, forwarding) can prove a request is local.
       const code = String(req.headers["x-demo-code"] ?? "");
-      const ok = ISSUER_DEMO_CODE !== "" && code.length === ISSUER_DEMO_CODE.length &&
+      const ok = code.length === ISSUER_DEMO_CODE.length &&
         timingSafeEqual(Buffer.from(code), Buffer.from(ISSUER_DEMO_CODE));
       if (!ok) {
         if (limited("bad-code", clientIp(req), 10, 60 * 60_000) || globalLimited("bad-code")) {
           return json(res, 429, { error: "Too many wrong codes. Try again later." });
         }
-        return json(res, 401, { error: "The issuer console works on this machine only, or with the demo code." });
+        return json(res, 401, { error: "The issuer console needs the demo code: open the issuer link the server printed." });
       }
     }
     const lim = LIMITS[name];
@@ -359,4 +351,7 @@ export const server = createServer(async (req, res) => {
     if (!res.headersSent) json(res, 422, { success: false, error: publicError(e) });
   }
 });
-if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) server.listen(PORT, HOST, () => console.log(`Solidara Payouts demo on http://localhost:${PORT} (testnet, payouts ${PAYOUTS}, listening on ${HOST})`));
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) server.listen(PORT, HOST, () => {
+  console.log(`Solidara Payouts demo on http://localhost:${PORT} (testnet, payouts ${PAYOUTS}, listening on ${HOST})`);
+  console.log(`Issuer console: http://localhost:${PORT}/issuer#code=${ISSUER_DEMO_CODE}`);
+});
