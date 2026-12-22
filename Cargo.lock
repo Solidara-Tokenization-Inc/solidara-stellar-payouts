@@ -302,6 +302,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "compliance-country-allow"
+version = "0.8.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-access",
+ "stellar-macros",
+ "stellar-tokens",
+]
+
+[[package]]
+name = "compliance-initial-lockup-period"
+version = "0.8.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-access",
+ "stellar-macros",
+ "stellar-tokens",
+]
+
+[[package]]
+name = "compliance-max-balance"
+version = "0.8.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-access",
+ "stellar-macros",
+ "stellar-tokens",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1635,7 +1665,11 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 name = "solidara-payouts"
 version = "0.1.0"
 dependencies = [
+ "compliance-country-allow",
+ "compliance-initial-lockup-period",
+ "compliance-max-balance",
  "rwa-compliance-example",
+ "rwa-identity-registry-example",
  "rwa-token-example",
  "soroban-sdk",
  "stellar-access",

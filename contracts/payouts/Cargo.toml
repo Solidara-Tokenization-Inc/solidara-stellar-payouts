@@ -25,3 +25,7 @@ stellar-tokens = { workspace = true }
 soroban-sdk = { workspace = true, features = ["testutils"] }
 rwa-token-example = { path = "../../vendor/oz-rwa-token" }
 rwa-compliance-example = { path = "../../vendor/oz-rwa-compliance" }
+rwa-identity-registry-example = { path = "../../vendor/oz-rwa-identity-registry" }
+compliance-country-allow = { path = "../../vendor/oz-rwa-compliance-country-allow" }
+compliance-max-balance = { path = "../../vendor/oz-rwa-compliance-max-balance" }
+compliance-initial-lockup-period = { path = "../../vendor/oz-rwa-compliance-initial-lockup-period" }

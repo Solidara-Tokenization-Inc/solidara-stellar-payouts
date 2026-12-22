@@ -9,6 +9,8 @@ pub mod storage;
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod test_rules;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]

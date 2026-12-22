@@ -1,0 +1,46 @@
+{
+  "network": "testnet",
+  "deployedAt": "2026-12-22T18:45:54.844322+00:00",
+  "explorer": "https://stellar.expert/explorer/testnet",
+  "token": {
+    "address": "CCD4RR75N573CGAELWNKYBMAEEF6XRWUP6IMAYWGFIFC33CFC6EAQYSZ",
+    "name": "Harbor Street Duplex \u00b7 rules",
+    "symbol": "HSDR",
+    "decimals": 7
+  },
+  "compliance": "CCIXAAINBQMV4ULTQCJXBC3IETA4ZAG5HB6DNBIETLSNGVRMGUUESMMC",
+  "payouts": "CDTTMOPXZHPR2CSQSEVMYZGPLM5B5J6SDCFL6C4QHM5JBID3U5ONLB4C",
+  "rules": {
+    "countryAllow": {
+      "address": "CAVI65L36JEKS27HMTGFI37E5IMFXT4K4A3YZWUA4RH4INJ3B6TJVVTM",
+      "allowed": [
+        840
+      ]
+    },
+    "maxBalance": {
+      "address": "CAUZWNK2ZXAIA4FVS7NOCG6I3NMZPPL22FTFS5RQLWQI2ZP2FFMWRFTK",
+      "max": 1000000000
+    },
+    "initialLockup": {
+      "address": "CD2QAXRUCWAF54T6N77KLONL4GRTD36DNNQNLN6RB3SAAQUZBEDXU4T2",
+      "ledgers": 36
+    }
+  },
+  "dave": {
+    "account": "GCOEERTSZIPDXDRK27A54TALPOBVVGJHSIAJEKMM2D2V4UCSTOWF7ZHX",
+    "identity": "CCD2HBDQZL2BVCXLPAUCVBV5ZJH6N5BBMAOIS4II7J7ODITUVEJPRORI",
+    "residence": 276
+  },
+  "transactions": {
+    "set_lockup": "19829bd8b4fbe11887cf9aa59cb44a8a1ba784e13d458205a91f34030a90bd4d",
+    "claim_alice_locked": "b30ecc145c1d92d6402a68f95f0968cc4897a73fd10098eafa846e6cd46f7f03",
+    "set_cap": "b2ae28a3099e702754c007d745af2191da6a8a66f76a60cd6705a25aa590191b",
+    "allow_us": "a351bca4390c271ffc137859b8a276b59415b18793c7c193f7ca4573340fdfc8",
+    "transfer_after_lockup": "4f58f5c6d16ccd377a8c2f0efdd7518f93b7418630755419856945725a81476a",
+    "deposit": "65a3473bdd48b96bdc995b8f7476e351c180795135d5e6372b33c3e93605816e",
+    "configure": "62d7b18566047358826c18cf844149a5b1ebdfff32f0ca00be11f1e94ab64cb4",
+    "mint_alice": "5553ce1410f4210b0db1881c2de40dd1c76d43b5010171a47fbfdf6c2b294e98",
+    "mint_bob": "bff6564b24eb2186ccc2552e8acef3863d68386f39b7c67f774b0e2fd1bedf0a"
+  },
+  "checksPassed": true
+}

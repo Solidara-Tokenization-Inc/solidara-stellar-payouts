@@ -49,26 +49,26 @@ impl MockVerifier {
 
 // ---------- fixture ----------
 
-struct T<'a> {
-    e: Env,
-    mgr: Address,
-    token: RWATokenContractClient<'a>,
-    compliance: ComplianceContractClient<'a>,
-    verifier: MockVerifierClient<'a>,
-    payouts: PayoutsContractClient<'a>,
-    usdc: TokenClient<'a>,
-    usdc_admin: StellarAssetClient<'a>,
-    issuer: Address,
+pub(crate) struct T<'a> {
+    pub(crate) e: Env,
+    pub(crate) mgr: Address,
+    pub(crate) token: RWATokenContractClient<'a>,
+    pub(crate) compliance: ComplianceContractClient<'a>,
+    pub(crate) verifier: MockVerifierClient<'a>,
+    pub(crate) payouts: PayoutsContractClient<'a>,
+    pub(crate) usdc: TokenClient<'a>,
+    pub(crate) usdc_admin: StellarAssetClient<'a>,
+    pub(crate) issuer: Address,
 }
 
 /// One whole RWA token (7 decimals). Tests hold whole tokens: deposits need
 /// at least one whole unit of eligible supply.
-const U: i128 = 10_000_000;
+pub(crate) const U: i128 = 10_000_000;
 
 const HOOKS: [ComplianceHook; 3] =
     [ComplianceHook::Transferred, ComplianceHook::Created, ComplianceHook::Destroyed];
 
-fn setup<'a>() -> T<'a> {
+pub(crate) fn setup<'a>() -> T<'a> {
     let e = Env::default();
     e.mock_all_auths();
     let admin = Address::generate(&e);
@@ -115,15 +115,15 @@ fn setup<'a>() -> T<'a> {
 }
 
 impl<'a> T<'a> {
-    fn investor(&self) -> Address {
+    pub(crate) fn investor(&self) -> Address {
         let a = Address::generate(&self.e);
         self.verifier.set_verified(&a, &true);
         a
     }
-    fn mint(&self, to: &Address, amount: i128) {
+    pub(crate) fn mint(&self, to: &Address, amount: i128) {
         self.token.mint(to, &(amount * U), &self.mgr);
     }
-    fn deposit(&self, amount: i128) -> u32 {
+    pub(crate) fn deposit(&self, amount: i128) -> u32 {
         self.payouts.deposit(
             &self.token.address,
             &self.issuer,
@@ -131,13 +131,13 @@ impl<'a> T<'a> {
             &String::from_str(&self.e, "rent"),
         )
     }
-    fn claimable(&self, a: &Address) -> i128 {
+    pub(crate) fn claimable(&self, a: &Address) -> i128 {
         self.payouts.claimable(&self.token.address, a)
     }
-    fn claim(&self, a: &Address) -> i128 {
+    pub(crate) fn claim(&self, a: &Address) -> i128 {
         self.payouts.claim(&self.token.address, a)
     }
-    fn pool(&self) -> i128 {
+    pub(crate) fn pool(&self) -> i128 {
         self.payouts.book(&self.token.address).unwrap().pool
     }
 }

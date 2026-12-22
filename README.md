@@ -55,7 +55,9 @@ Only work done during the hackathon is meant to be scored, so here is the line:
 | `contracts/payouts` (the payouts compliance module and its 23 tests) | **New** (Dec 19 2026) |
 | `scripts/deploy-testnet.sh`, `scripts/write-web-env.sh`, `scripts/demo.sh` | **New**. The deploy script is adapted from Solidara's November Stellar deploy script. |
 | `web/` (passkey investor statement, issuer console, demo server and fee relayer, JS claim signer, e2e test) | **New** |
-| `vendor/oz-rwa-*` | **Pre-existing, unchanged**: OpenZeppelin Stellar Contracts v0.8.0 RWA examples (MIT, `vendor/LICENSE-OPENZEPPELIN`) as Solidara deployed them in November 2026 (the token and compliance take several managers). Used to test against the real token and to deploy a complete stack. |
+| `contracts/payouts/src/test_rules.rs` (5 tests), `scripts/deploy-rules-testnet.sh` | **New** (Dec 22 2026): the payouts module next to OpenZeppelin's T-REX investor rules, see [Investor rules](#investor-rules) |
+| `vendor/oz-rwa-compliance-country-allow`, `-max-balance`, `-initial-lockup-period` | **Added Dec 22 2026, OpenZeppelin's code**: the v0.8.0 examples of those modules, unchanged except `Cargo.toml` (version pinned, also built as a library for the tests). The identity registry's `Cargo.toml` also builds a library now, for the same reason. |
+| `vendor/oz-rwa-*` (the rest) | **Pre-existing, unchanged**: OpenZeppelin Stellar Contracts v0.8.0 RWA examples (MIT, `vendor/LICENSE-OPENZEPPELIN`) as Solidara deployed them in November 2026 (the token, compliance and identity registry take several managers). Used to test against the real token and to deploy a complete stack. |
 
 ### What is mocked or demo-only
 
@@ -83,6 +85,34 @@ Transactions from the scripted scenario (all in `deployments/testnet.json`):
 | Bob frozen (his claim is rejected, the push skips him) | [`98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd`](https://stellar.expert/explorer/testnet/tx/98892d59a8214f8ca18496a18b1d8167c0ff4547f041537c4a8b5075a6720ddd) |
 | Bob unfrozen, issuer pushes his 250 TUSDC | [`50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c`](https://stellar.expert/explorer/testnet/tx/50fdfba4ed76ec65410f28ce7dc18b617bd051e13f5af25c43c18ce0211cf49c) |
 | A passkey wallet claims its rent (signed with a passkey, fee paid by the relayer) | [`a75cd96824459d32a66af699de62e0dd535b22202799f0e8715be930411ba718`](https://stellar.expert/explorer/testnet/tx/a75cd96824459d32a66af699de62e0dd535b22202799f0e8715be930411ba718) |
+
+
+### Investor rules
+
+The rules an issuer actually needs, added to a second testnet token next to the live demo (the demo token is unchanged): OpenZeppelin's Stellar ports of the T-REX compliance modules (v0.8.0), registered on the token's compliance contract beside the payouts module. The payouts module needs no change for them: a transfer a rule refuses reverts before the payouts ledger moves, and rent keeps reaching holders whose tokens are locked, because claiming isn't a transfer.
+
+| Rule | Contract |
+|---|---|
+| Token: Harbor Street Duplex · rules (HSDR) | [`CCD4RR75N573CGAELWNKYBMAEEF6XRWUP6IMAYWGFIFC33CFC6EAQYSZ`](https://stellar.expert/explorer/testnet/contract/CCD4RR75N573CGAELWNKYBMAEEF6XRWUP6IMAYWGFIFC33CFC6EAQYSZ) |
+| Country allow (reads each investor's residence from the identity registry) | [`CAVI65L36JEKS27HMTGFI37E5IMFXT4K4A3YZWUA4RH4INJ3B6TJVVTM`](https://stellar.expert/explorer/testnet/contract/CAVI65L36JEKS27HMTGFI37E5IMFXT4K4A3YZWUA4RH4INJ3B6TJVVTM) |
+| Max balance | [`CAUZWNK2ZXAIA4FVS7NOCG6I3NMZPPL22FTFS5RQLWQI2ZP2FFMWRFTK`](https://stellar.expert/explorer/testnet/contract/CAUZWNK2ZXAIA4FVS7NOCG6I3NMZPPL22FTFS5RQLWQI2ZP2FFMWRFTK) |
+| Initial lock-up | [`CD2QAXRUCWAF54T6N77KLONL4GRTD36DNNQNLN6RB3SAAQUZBEDXU4T2`](https://stellar.expert/explorer/testnet/contract/CD2QAXRUCWAF54T6N77KLONL4GRTD36DNNQNLN6RB3SAAQUZBEDXU4T2) |
+
+Run by `scripts/deploy-rules-testnet.sh --execute` (all in [`deployments/testnet-rules.json`](deployments/testnet-rules.json)):
+
+| Step | Transaction |
+|---|---|
+| Only investors resident in an allowed country may receive (the demo allows 840, where its test investors live) | [`a351bca4390c271ffc137859b8a276b59415b18793c7c193f7ca4573340fdfc8`](https://stellar.expert/explorer/testnet/tx/a351bca4390c271ffc137859b8a276b59415b18793c7c193f7ca4573340fdfc8) |
+| No investor may hold more than 100 HSDR (max balance) | [`b2ae28a3099e702754c007d745af2191da6a8a66f76a60cd6705a25aa590191b`](https://stellar.expert/explorer/testnet/tx/b2ae28a3099e702754c007d745af2191da6a8a66f76a60cd6705a25aa590191b) |
+| Newly issued HSDR stays locked for 36 ledgers (initial lock-up) | [`19829bd8b4fbe11887cf9aa59cb44a8a1ba784e13d458205a91f34030a90bd4d`](https://stellar.expert/explorer/testnet/tx/19829bd8b4fbe11887cf9aa59cb44a8a1ba784e13d458205a91f34030a90bd4d) |
+| Alice gets 60, Bob 90 | [`bff6564b24eb2186ccc2552e8acef3863d68386f39b7c67f774b0e2fd1bedf0a`](https://stellar.expert/explorer/testnet/tx/bff6564b24eb2186ccc2552e8acef3863d68386f39b7c67f774b0e2fd1bedf0a) |
+| 150 TUSDC rent deposited | [`65a3473bdd48b96bdc995b8f7476e351c180795135d5e6372b33c3e93605816e`](https://stellar.expert/explorer/testnet/tx/65a3473bdd48b96bdc995b8f7476e351c180795135d5e6372b33c3e93605816e) |
+| Alice claims her 60 TUSDC while her tokens are still locked | [`b30ecc145c1d92d6402a68f95f0968cc4897a73fd10098eafa846e6cd46f7f03`](https://stellar.expert/explorer/testnet/tx/b30ecc145c1d92d6402a68f95f0968cc4897a73fd10098eafa846e6cd46f7f03) |
+| After the lock-up, Alice sends Bob 5 (Bob at 95, under the cap) | [`4f58f5c6d16ccd377a8c2f0efdd7518f93b7418630755419856945725a81476a`](https://stellar.expert/explorer/testnet/tx/4f58f5c6d16ccd377a8c2f0efdd7518f93b7418630755419856945725a81476a) |
+
+Refused on testnet, as the scenario expects (the error codes are OpenZeppelin's): issuing 10 HSDR to Dave, a verified investor resident in Germany (`CountryNotAllowed`, 386); issuing 11 more to Bob, past the cap (`MaxBalanceExceeded`, 393); Alice sending Bob 5 during the lock-up (`InsufficientUnlockedBalance`, 399); Alice sending Dave 1 after it (386). `contracts/payouts/src/test_rules.rs` checks the same with the real token, compliance and identity registry contracts.
+
+The lock-up module counts **ledgers**, not seconds: 30 days is about 518,400 ledgers at Stellar's ~5-second ledgers. The demo uses 36 (about 3 minutes) so the scenario can wait it out.
 
 ## How to run
 
