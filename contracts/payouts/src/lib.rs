@@ -11,6 +11,8 @@ pub mod storage;
 mod test;
 #[cfg(test)]
 mod test_rules;
+#[cfg(test)]
+mod test_bond;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -35,4 +37,10 @@ pub enum PayoutError {
     MathOverflow = 4107,
     /// A payout would exceed this token's pool.
     PoolShortfall = 4108,
+    /// This token has no bond terms.
+    NoTerms = 4109,
+    /// The bond's maturity date hasn't come yet.
+    NotYetMature = 4110,
+    /// The bond has matured: its principal was repaid and no more payouts go out.
+    AlreadyMatured = 4111,
 }

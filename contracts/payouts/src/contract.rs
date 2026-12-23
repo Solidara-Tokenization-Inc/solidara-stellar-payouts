@@ -26,7 +26,7 @@ use stellar_tokens::rwa::compliance::{
 };
 
 use crate::{
-    storage::{self as st, Book, Holder, Round, SCALE},
+    storage::{self as st, BondTerms, Book, Holder, Round, SCALE},
     PayoutError,
 };
 
@@ -72,6 +72,24 @@ pub struct PayoutDeposited {
     pub amount: i128,
     pub eligible_supply: i128,
     pub memo: String,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BondTermsSet {
+    #[topic]
+    pub token: Address,
+    pub maturity: u64,
+    pub principal_per_unit: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BondMatured {
+    #[topic]
+    pub token: Address,
+    pub round: u32,
+    pub principal: i128,
 }
 
 #[contractevent]
@@ -151,11 +169,70 @@ impl PayoutsContract {
         HolderExcluded { token, account, excluded }.publish(e);
     }
 
+    /// Makes `token` a bond: coupons are ordinary deposits until `maturity`
+    /// (unix seconds); on or after it, `mature` repays `principal_per_unit` of
+    /// the payout asset for every eligible whole unit, and no payouts follow.
+    /// Can be changed until the bond matures.
+    #[only_role(operator, "manager")]
+    pub fn set_terms(e: &Env, token: Address, maturity: u64, principal_per_unit: i128, operator: Address) {
+        st::book(e, &token);
+        if st::terms(e, &token).is_some_and(|t| t.matured_round != 0) {
+            panic_with_error!(e, PayoutError::AlreadyMatured);
+        }
+        if principal_per_unit <= 0 || maturity == 0 {
+            panic_with_error!(e, PayoutError::InvalidAmount);
+        }
+        st::set_terms(e, &token, &BondTerms { maturity, principal_per_unit, matured_round: 0, matured_at: 0 });
+        BondTermsSet { token, maturity, principal_per_unit }.publish(e);
+    }
+
+    /// Repays the bond: `from` (a manager) pays `principal_per_unit` for every
+    /// eligible whole unit, shared pro rata like any payout, and the book closes.
+    /// Holders claim principal (and any coupons still owed) as usual.
+    pub fn mature(e: &Env, token: Address, from: Address, memo: String) -> u32 {
+        from.require_auth();
+        access_control::ensure_role(e, &MANAGER_ROLE, &from);
+        let mut terms = st::terms(e, &token).unwrap_or_else(|| panic_with_error!(e, PayoutError::NoTerms));
+        if terms.matured_round != 0 {
+            panic_with_error!(e, PayoutError::AlreadyMatured);
+        }
+        if e.ledger().timestamp() < terms.maturity {
+            panic_with_error!(e, PayoutError::NotYetMature);
+        }
+        let book = st::book(e, &token);
+        let t = RwaTokenClient::new(e, &token);
+        let eligible = st::sub(e, t.total_supply(), book.excluded_supply);
+        let unit = 10i128.pow(t.decimals());
+        // Round up, so every holder gets at least its full principal.
+        let owed = st::mul(e, eligible, terms.principal_per_unit);
+        let principal = owed / unit + if owed % unit == 0 { 0 } else { 1 };
+        let n = Self::pay_in(e, &token, &from, principal, memo);
+        terms.matured_round = n;
+        terms.matured_at = e.ledger().timestamp();
+        st::set_terms(e, &token, &terms);
+        BondMatured { token, round: n, principal }.publish(e);
+        n
+    }
+
+    pub fn terms(e: &Env, token: Address) -> Option<BondTerms> {
+        st::terms(e, &token)
+    }
+
     /// Pays `amount` of the payout asset from `from` (a manager, i.e. the
-    /// issuer) to everyone holding `token` right now, pro rata.
+    /// issuer) to everyone holding `token` right now, pro rata. A matured bond
+    /// takes no more deposits.
     pub fn deposit(e: &Env, token: Address, from: Address, amount: i128, memo: String) -> u32 {
         from.require_auth();
         access_control::ensure_role(e, &MANAGER_ROLE, &from);
+        if st::terms(e, &token).is_some_and(|t| t.matured_round != 0) {
+            panic_with_error!(e, PayoutError::AlreadyMatured);
+        }
+        Self::pay_in(e, &token, &from, amount, memo)
+    }
+
+    /// The payout engine behind `deposit` and `mature` (the caller checks auth).
+    fn pay_in(e: &Env, token: &Address, from: &Address, amount: i128, memo: String) -> u32 {
+        let (token, from) = (token.clone(), from.clone());
         if amount <= 0 {
             panic_with_error!(e, PayoutError::InvalidAmount);
         }

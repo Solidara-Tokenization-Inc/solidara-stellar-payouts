@@ -62,9 +62,40 @@ pub struct Holder {
 #[contracttype]
 #[derive(Clone)]
 pub enum Key {
+    Terms(Address),
     Book(Address),
     Holder(Address, Address),
     Round(Address, u32),
+}
+
+/// A bond's terms: coupons are ordinary deposits before `maturity`; on or after
+/// it, `mature` repays `principal_per_unit` for every eligible whole unit and the
+/// book closes.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BondTerms {
+    /// Unix seconds.
+    pub maturity: u64,
+    /// Payout-asset units repaid per whole token unit (10^decimals of the token).
+    pub principal_per_unit: i128,
+    /// The payout round that repaid the principal; 0 until the bond matures.
+    pub matured_round: u32,
+    pub matured_at: u64,
+}
+
+pub fn terms(e: &Env, token: &Address) -> Option<BondTerms> {
+    let key = Key::Terms(token.clone());
+    let t: Option<BondTerms> = e.storage().persistent().get(&key);
+    if t.is_some() {
+        e.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+    }
+    t
+}
+
+pub fn set_terms(e: &Env, token: &Address, t: &BondTerms) {
+    let key = Key::Terms(token.clone());
+    e.storage().persistent().set(&key, t);
+    e.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
 }
 
 pub fn book(e: &Env, token: &Address) -> Book {

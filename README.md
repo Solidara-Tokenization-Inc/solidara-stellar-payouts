@@ -17,6 +17,12 @@ Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hac
 
 According to the [Full Orbit brief](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail), real-world assets on Stellar grew from about $785 million to more than $5 billion in 2026. Every one of them has to distribute income. This is the piece that does it on-chain, inside the token's own compliance rules.
 
+## Bonds: coupons, then principal at maturity
+
+The same module runs a bond. `set_terms(token, maturity, principal_per_unit)` gives a token a maturity date and the principal owed per note. Coupons are ordinary `deposit` rounds. On or after the date, `mature` takes exactly `principal_per_unit` for every eligible note from the issuer, shares it pro rata like any payout, and closes the book: no deposits, no second repayment, no new terms. Holders claim principal and any unclaimed coupons in one `claim`; a note bought after maturity carries nothing, and the seller keeps what it was owed. Excluded treasury units are not repaid. 4 tests in `test_bond.rs`.
+
+On Stellar testnet: `scripts/deploy-bond-testnet.sh --execute` deploys "Solidara Example Note 2027" (SNOTE) with its own Payouts instance and runs the scenario (coupon, early repayment refused, principal at maturity, late deposit refused). Addresses and transactions: `deployments/testnet-bond.json`.
+
 ## How it works
 
 The OpenZeppelin RWA token (ERC-3643 style) runs every mint, transfer and burn through a compliance contract, which calls registered **modules** on three hooks and hands them each wallet's balance *before* the change. Solidara Payouts is one of those modules.

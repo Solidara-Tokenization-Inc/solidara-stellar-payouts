@@ -1,0 +1,29 @@
+{
+  "network": "testnet",
+  "deployedAt": "2026-12-23T03:26:24.720883+00:00",
+  "explorer": "https://stellar.expert/explorer/testnet",
+  "token": {
+    "address": "CDKZSKIOWWBC2RHOSWZKWLU25EFJRWDS4Q6HLN4VWTHFPO54IFTP7XH5",
+    "name": "Solidara Example Note 2027",
+    "symbol": "SNOTE",
+    "decimals": 7
+  },
+  "compliance": "CCNLQNMHJYIELWI2SWPJ3QCD6PKXLOQM4Q63G3XHFGUOWYT7QXAG52UY",
+  "payouts": "CCEQSGA4H3FFWWJLBDFAPAKZ5TT4UZGN7E6N3IZDVFPSLJRSTXHHOUJZ",
+  "terms": {
+    "maturity": 1797996354,
+    "principalPerUnit": 100000000,
+    "payoutAsset": "CAELOTS4DH7C2VWCV42W2YD3GWOJA6HMOQ7THE25JA5TCAKVSZCQT6TR"
+  },
+  "transactions": {
+    "mature": "208ca3feb4551a414266a5730699a2d032493d6c625ce70e413a804039073492",
+    "set_terms": "86f5263659c117313466f65462480998cd13ec1f1d46ddc8003bc2d24b8deff7",
+    "claim_alice": "6fb4664c1fa2ec4b387d626751a21bf35b447fa1bcf574927604ed50aa33e06b",
+    "claim_bob": "213f557b1bff82b24f07e045fa51e605a0887587edc4b170855be78890ee6702",
+    "configure": "6e25dc3ebb5728ce93f8b7e893f67137b3bdf737ab8cbabe1d03960cb00899f4",
+    "mint_alice": "fdaf5c1be52e296fc1ac42d05154a56116aa63938a106849a71eae50c7f82e97",
+    "mint_bob": "1ea959c04f8132bb8375ec641162e734e67ef4d2a496c3e34b9f5b8929140bb5",
+    "coupon": "20ee9ad2201d8f44ae06a71deb1cf8d0f22d722c42eff6e4cf1ef3eae9607886"
+  },
+  "checksPassed": true
+}
